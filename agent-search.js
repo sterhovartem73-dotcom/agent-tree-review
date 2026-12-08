@@ -1,17 +1,53 @@
+export function runRegexSearch(pattern, getCandidates, onResult) {
+  let worker;
+  let watchdog;
+
+  function stop() {
+    clearTimeout(watchdog);
+    worker?.terminate();
+    worker = undefined;
+  }
+
+  function finish(matches, error) {
+    stop();
+    onResult(matches, error);
+  }
+
+  try { new RegExp(pattern, 'iu'); }
+  catch { finish(null, 'Некорректное регулярное выражение.'); return stop; }
+
+  try { worker = new Worker(new URL('./agent-search-worker.js', import.meta.url)); }
+  catch { finish(null, 'Режим регулярных выражений недоступен.'); return stop; }
+
+  watchdog = setTimeout(() => finish(null, 'Не удалось запустить поиск.'), 4000);
+  worker.onerror = () => {
+    if (worker) finish(null, 'Не удалось выполнить поиск.');
+  };
+  worker.onmessage = ({ data }) => {
+    if (!worker) return;
+    if (data.ready) {
+      clearTimeout(watchdog);
+      watchdog = setTimeout(() => finish(null, 'Выражение выполняется слишком долго. Упрости шаблон.'), 400);
+      worker.postMessage({ pattern, candidates: getCandidates() });
+    } else {
+      finish(data.matches);
+    }
+  };
+  return stop;
+}
+
 export default function connectSearch(container, getCandidates, onChange, settings = {}) {
   const input = container.querySelector('input[type="search"]');
   const clearButton = container.querySelector('.search-clear');
   const message = container.querySelector('.search-message');
   input.value = settings.query ?? '';
-  let worker;
+  let cancelSearch;
   let debounce;
-  let watchdog;
 
   function stop() {
     clearTimeout(debounce);
-    clearTimeout(watchdog);
-    worker?.terminate();
-    worker = undefined;
+    cancelSearch?.();
+    cancelSearch = undefined;
   }
 
   function showResult(matches, error = '') {
@@ -23,30 +59,6 @@ export default function connectSearch(container, getCandidates, onChange, settin
     onChange(matches === null ? null : new Set(matches));
   }
 
-  function searchRegex(pattern) {
-    try { new RegExp(pattern, 'iu'); }
-    catch { showResult(null, 'Некорректное регулярное выражение.'); return; }
-
-    try { worker = new Worker(new URL('./agent-search-worker.js', import.meta.url)); }
-    catch { showResult(null, 'Режим регулярных выражений недоступен.'); return; }
-
-    const activeWorker = worker;
-    watchdog = setTimeout(() => showResult(null, 'Не удалось запустить поиск.'), 4000);
-    activeWorker.onerror = () => {
-      if (worker === activeWorker) showResult(null, 'Не удалось выполнить поиск.');
-    };
-    activeWorker.onmessage = ({ data }) => {
-      if (worker !== activeWorker) return;
-      if (data.ready) {
-        clearTimeout(watchdog);
-        watchdog = setTimeout(() => showResult(null, 'Выражение выполняется слишком долго. Упрости шаблон.'), 400);
-        activeWorker.postMessage({ pattern, candidates: getCandidates() });
-      } else {
-        showResult(data.matches);
-      }
-    };
-  }
-
   function refresh() {
     stop();
     const query = input.value;
@@ -56,7 +68,7 @@ export default function connectSearch(container, getCandidates, onChange, settin
     input.removeAttribute('aria-invalid');
     message.classList.remove('error');
     message.textContent = 'Поиск…';
-    debounce = setTimeout(() => searchRegex(query), 130);
+    debounce = setTimeout(() => { cancelSearch = runRegexSearch(query, getCandidates, showResult); }, 130);
   }
 
   function clear() {

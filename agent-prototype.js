@@ -18,7 +18,29 @@ import connectColumnFilters from './agent-column-filters.js';
   const cancelButton = document.getElementById('cancel-edit');
   const saveMessage = document.getElementById('save-message');
   const columnDisplay = connectColumnDisplay(document.getElementById('column-display'), el, button);
-  const bindColumnFilters = connectColumnFilters(document.getElementById('column-filter'), el, button, icon);
+  const bindColumnFilters = connectColumnFilters(el, button);
+  const sectionSettings = document.getElementById('section-settings');
+  const returnToPrimary = 'connectToDefaultAddressIfAvailable';
+  const treeSettings = {
+    nodes: {
+      label: 'Настройки узлов', targetsLabel: 'Узлы',
+      groups: [{ keys: ['autoStart', 'reconnectAttempts', 'disconnectEveryPoll', returnToPrimary] }],
+    },
+    [deviceCatalog.key]: {
+      label: 'Настройки устройств', targetsLabel: 'Устройства',
+      groups: [
+        { label: 'Modbus', keys: ['orderBytesId', 'modbusReadFunction', 'blocksCreationAlgorithm', 'maxRegistersRequest', 'parallelClients'] },
+        { label: 'Основные', keys: ['nodeId', 'name', 'comment', 'address', 'active', 'autoStart'] },
+        { label: 'Опрос', keys: ['pollPeriod', 'pollPeriodMode', 'addressesBeforeDelay', 'pollDeactivatedTags'] },
+        { label: 'Подключение', keys: ['reconnectInterval', 'reconnectTimeout', 'readTimeout', 'writeTimeout', 'retryError', 'retryWriteError'] },
+      ],
+    },
+  };
+  const settingOptionLabels = {
+    modbusReadFunction: ['FC3 — стандартная', 'FC65 — расширенная'],
+    pollPeriodMode: ['После цикла опроса', 'Через заданное число адресов', 'После каждого блока'],
+    blocksCreationAlgorithm: ['По размеру блока', 'Без пропусков адресов'],
+  };
   const storageKey = 'agent-prototype-v1';
   const createdPrefix = `${storageKey}:created:`;
   const initialOpen = ['all', 'nodes', 'node4', 'device01', 'node1', 'schemes', 'areas'];
@@ -31,7 +53,7 @@ import connectColumnFilters from './agent-column-filters.js';
   const restored = restore();
   const expanded = new Set(Array.isArray(restored.expanded) ? restored.expanded : initialOpen);
   restoreCreated();
-  const saved = new Map();
+  let saved = new Map();
   for (const [key, record] of Object.entries(restored.saved ?? {})) {
     const item = entries.get(key);
     if (!item?.data || !record || typeof record !== 'object') continue;
@@ -60,15 +82,17 @@ import connectColumnFilters from './agent-column-filters.js';
   const tableCollator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
   const pollingStatuses = {
     running: ['Опрос запущен', 'good'], stopped: ['Опрос остановлен', ''],
-    connected: ['Подключено', 'good'], disconnected: ['Нет связи', 'bad'],
+    connected: ['На связи', 'good'], disconnected: ['Не на связи', 'bad'],
   };
   let tableSearch;
   let refreshTable;
+  let tableColumnFilters;
+  let diagnosticsColumnFilters;
 
-  function persist() {
+  function persist(recordsToSave = saved) {
     try {
       localStorage.setItem(storageKey, JSON.stringify({
-        schemaVersion: 2, expanded: [...expanded], selected, selectedInDeviceCatalog, saved: Object.fromEntries(saved),
+        schemaVersion: 2, expanded: [...expanded], selected, selectedInDeviceCatalog, saved: Object.fromEntries(recordsToSave),
       }));
       return true;
     } catch { return false; }
@@ -112,7 +136,7 @@ import connectColumnFilters from './agent-column-filters.js';
     plus: '<path d="M12 5v14M5 12h14"/>',
     search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
     columns: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m6-16v16"/>',
-    filter: '<path d="M4 5h16l-6 7v5l-4 2v-7z"/>',
+    settings: '<path d="M10 3h4l.6 2.5 2 .9 2.2-1.3 2 3.5-1.9 1.7v2.4l1.9 1.7-2 3.5-2.2-1.3-2 .9L14 20h-4l-.6-2.5-2-.9-2.2 1.3-2-3.5 1.9-1.7v-2.4L3.2 8.6l2-3.5 2.2 1.3 2-.9L10 3Z"/><circle cx="12" cy="11.5" r="3"/>',
   };
 
   function el(tag, className = '', value = '') {
@@ -193,19 +217,17 @@ import connectColumnFilters from './agent-column-filters.js';
     return records.filter((candidate) => candidate.type === kind && state(candidate)[foreignKey] === item.data.id);
   }
 
-  function deviceIsWorking(item, nodeActive = state(parentOf(item)).active) {
+  function deviceIsConnected(item, nodeActive = state(parentOf(item)).active) {
     return Boolean(nodeActive && state(item).active && item.connected);
   }
 
   function nodeDeviceStatus(item, devices = related(item, 'devices')) {
     const nodeActive = state(item).active;
-    const activeDeviceCount = devices.filter((device) => state(device).active).length;
-    const workingDeviceCount = devices.filter((device) => deviceIsWorking(device, nodeActive)).length;
+    const connectedDeviceCount = devices.filter((device) => deviceIsConnected(device, nodeActive)).length;
     return {
-      connected: workingDeviceCount > 0,
-      activeDeviceCount,
-      workingDeviceCount,
-      notWorkingDeviceCount: devices.length - workingDeviceCount,
+      connected: connectedDeviceCount > 0,
+      workingDeviceCount: connectedDeviceCount,
+      notWorkingDeviceCount: devices.length - connectedDeviceCount,
     };
   }
 
@@ -246,7 +268,9 @@ import connectColumnFilters from './agent-column-filters.js';
     }
     if (item.type === 'reserve') {
       const { address, port } = original ? item.data : state(item);
-      return `${address}:${port}`;
+      const name = String(address ?? '');
+      const host = name.includes(':') && !name.startsWith('[') ? `[${name}]` : name;
+      return `${host}:${port}`;
     }
     return (original ? item.data : state(item))?.name ?? item.title;
   }
@@ -293,6 +317,226 @@ import connectColumnFilters from './agent-column-filters.js';
     renderTree();
     renderRecord();
     if (document.activeElement?.tagName === 'BODY') tree.querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
+  }
+
+  function deviceAddressConflict(items, changes) {
+    const selectedKeys = new Set(items.map(({ key }) => key));
+    const addresses = new Map();
+    for (const device of sectionItems(deviceCatalog)) {
+      const current = state(device);
+      const { nodeId, address } = selectedKeys.has(device.key) ? { ...current, ...changes } : current;
+      const key = `${nodeId}:${address}`;
+      const previous = addresses.get(key);
+      if (previous && (selectedKeys.has(device.key) || selectedKeys.has(previous.key))) {
+        const node = byId.get(nodeId);
+        const location = node ? ` в узле «${title(node)}»` : '';
+        return `Unit ID ${address}${location} совпадёт у устройств «${title(previous)}» и «${title(device)}».`;
+      }
+      addresses.set(key, device);
+    }
+    return '';
+  }
+
+  function dependentSetting(field, value, items) {
+    if (field.key === returnToPrimary && value === true) {
+      return { key: 'defaultAddressAvailableDelay', label: 'Задержка возврата', unit: 'мс', min: 0 };
+    }
+    if (field.key === 'pollPeriodMode' && value === 1) {
+      return fields.device.find(({ key }) => key === 'addressesBeforeDelay');
+    }
+    if (field.key === 'modbusReadFunction' && value !== undefined) {
+      const limit = fields.device.find(({ key }) => key === 'maxRegistersRequest');
+      const max = limit.max({ modbusReadFunction: value });
+      if (items.some((item) => state(item).maxRegistersRequest > max)) return { ...limit, max };
+    }
+    return undefined;
+  }
+
+  function openSectionSettings(section, settings) {
+    const form = document.getElementById('section-settings-form');
+    const setting = document.getElementById('section-settings-key');
+    const valueField = document.getElementById('section-settings-value-field');
+    const dependentField = document.getElementById('section-settings-dependent-field');
+    const dependentLabel = document.getElementById('section-settings-dependent-label');
+    const dependent = document.getElementById('section-settings-dependent-value');
+    const hint = document.getElementById('section-settings-hint');
+    const selectAll = document.getElementById('section-settings-select-all');
+    const list = document.getElementById('section-settings-list');
+    const status = document.getElementById('section-settings-status');
+    const apply = document.getElementById('section-settings-apply');
+    const items = sectionItems(section);
+    const forDevices = section === deviceCatalog;
+    const availableFields = new Map(fields[section.listType].map((field) => [field.key, field]));
+    let control;
+    let options;
+    let extraField;
+
+    form.reset();
+    document.getElementById('section-settings-title').textContent = settings.label;
+    document.getElementById('section-settings-targets-label').textContent = settings.targetsLabel;
+    setting.replaceChildren(...settings.groups.flatMap(({ label, keys }) => {
+      const fields = keys.map((key) => new Option(availableFields.get(key).label, key));
+      if (!label) return fields;
+      const group = el('optgroup');
+      group.label = label;
+      group.append(...fields);
+      return group;
+    }));
+    const rows = items.map((item) => {
+      const label = el('label');
+      const checkbox = el('input');
+      checkbox.type = 'checkbox';
+      checkbox.value = item.key;
+      const description = el('span', 'section-settings-target');
+      const name = el('span', 'section-settings-target-name');
+      const location = el('span', 'section-settings-target-meta');
+      const reason = el('small', 'field-hint');
+      description.append(name, ' ', location, ' ', reason);
+      label.append(checkbox, description);
+      return { item, checkbox, name, location, reason, label };
+    });
+    list.replaceChildren(...rows.map(({ label }) => label));
+
+    function updateRow({ item, name, location }) {
+      name.textContent = title(item);
+      location.textContent = forDevices ? `${title(parentOf(item))} · ${note(item)}` : note(item);
+    }
+    rows.forEach(updateRow);
+
+    function loadValueField() {
+      const field = availableFields.get(setting.value);
+      options = field.type === 'boolean' ? [[true, 'Включить'], [false, 'Выключить']] : choices(field);
+      control = el(options ? 'select' : 'input', 'field-control');
+      control.id = 'section-settings-value';
+      control.required = Boolean(field.required || options || field.type === 'integer');
+      control.setAttribute('aria-describedby', hint.id);
+      if (options) {
+        const names = settingOptionLabels[field.key];
+        control.append(new Option('Выбери значение', ''), ...options.map(
+          ([value, name]) => new Option(names?.[value] ?? name, String(value)),
+        ));
+      } else if (field.type === 'integer') {
+        control.type = 'number';
+        control.min = String(field.min ?? 0);
+        control.step = '1';
+      } else if (field.maxLength) {
+        control.maxLength = field.maxLength;
+      }
+      const label = el('label', '', field.unit ? `Значение, ${field.unit}` : 'Значение');
+      label.htmlFor = control.id;
+      valueField.replaceChildren(label, control);
+      dependent.value = '';
+      for (const { item, checkbox, reason } of rows) {
+        const noReserve = field.key === returnToPrimary && related(item, 'reserveConnections').length === 0;
+        checkbox.disabled = noReserve || Boolean(field.when && !field.when(state(item)));
+        if (checkbox.disabled) checkbox.checked = false;
+        reason.hidden = !checkbox.disabled;
+        reason.textContent = noReserve ? 'Без резервного подключения' : field.hint ?? '';
+      }
+    }
+
+    const eligible = () => rows.filter(({ checkbox }) => !checkbox.disabled);
+    const targets = () => eligible().filter(({ checkbox }) => checkbox.checked).map(({ item }) => item);
+    const settingValue = () => options
+      ? options.find(([value]) => String(value) === control.value)?.[0]
+      : read(control, availableFields.get(setting.value));
+
+    function updateDependentField(next) {
+      if (extraField?.key !== next?.key) dependent.value = '';
+      extraField = next;
+      dependentField.hidden = dependent.disabled = !extraField;
+      dependent.required = Boolean(extraField);
+      if (!extraField) return;
+      const { label, unit, min, max } = extraField;
+      dependentLabel.textContent = unit ? `${label}, ${unit}` : label;
+      dependent.min = String(min ?? 0);
+      dependent.max = String(max ?? 2147483647);
+    }
+
+    function refresh() {
+      const field = availableFields.get(setting.value);
+      const selectedItems = targets();
+      const eligibleCount = eligible().length;
+      const count = selectedItems.length;
+      selectAll.disabled = !eligibleCount;
+      selectAll.checked = eligibleCount > 0 && count === eligibleCount;
+      selectAll.indeterminate = count > 0 && count < eligibleCount;
+      let guidance = '';
+      if (typeof field.max === 'function') {
+        const max = selectedItems.reduce((limit, item) => Math.min(limit, field.max(state(item))), 2147483647);
+        control.max = String(max);
+        if (count) guidance = `Максимум для выбранных устройств — ${max}.`;
+      } else if (field.type === 'integer') {
+        control.max = String(field.max ?? 2147483647);
+        if (field.min > 0) guidance = `Минимум — ${field.min}${field.unit ? ` ${field.unit}` : ''}.`;
+      }
+      if (field.key === 'reconnectAttempts') guidance = '0 — без ограничения числа попыток.';
+      if (field.key === 'comment') guidance = 'Пустое значение очищает комментарий.';
+      hint.textContent = guidance;
+      hint.hidden = !guidance;
+
+      updateDependentField(dependentSetting(field, settingValue(), selectedItems));
+      apply.disabled = !count || !control.validity.valid || (field.required && !control.value.trim())
+        || (!dependent.disabled && !dependent.validity.valid);
+      apply.textContent = `Назначить (${count})`;
+      status.className = 'save-message';
+      status.textContent = '';
+      if (!eligibleCount) status.textContent = setting.value === returnToPrimary
+        ? 'Нет узлов с резервным подключением.' : field.hint ?? 'В списке пока нет записей.';
+    }
+
+    form.oninput = (event) => {
+      if (event.target === setting) loadValueField();
+      if (event.target === selectAll) {
+        for (const { checkbox } of eligible()) checkbox.checked = selectAll.checked;
+      }
+      refresh();
+    };
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (apply.disabled) return;
+      const selectedItems = targets();
+      const value = settingValue();
+      if (value === undefined) return;
+      const changes = { [setting.value]: value };
+      if (extraField) changes[extraField.key] = dependent.valueAsNumber;
+      if (forDevices && ('nodeId' in changes || 'address' in changes)) {
+        const conflict = deviceAddressConflict(selectedItems, changes);
+        if (conflict) {
+          status.className = 'save-message error';
+          status.textContent = conflict;
+          return;
+        }
+      }
+      const recordsToSave = new Map(saved);
+      for (const item of selectedItems) {
+        recordsToSave.set(item.key, { ...state(item), ...changes });
+      }
+      if (!persist(recordsToSave)) {
+        status.className = 'save-message error';
+        status.textContent = 'Не удалось сохранить настройку в этом браузере.';
+        return;
+      }
+      saved = recordsToSave;
+      for (const item of selectedItems) {
+        const draft = drafts.get(item.key);
+        if (!draft) continue;
+        const updated = { ...draft, ...changes };
+        if (Object.keys(updated).some((key) => updated[key] !== state(item)[key])) drafts.set(item.key, updated);
+        else drafts.delete(item.key);
+      }
+      if ('nodeId' in changes) expandSelectedPath(entries.get(selected));
+      rows.forEach(updateRow);
+      renderTree();
+      renderRecord();
+      search.refreshIfActive();
+      refresh();
+      status.className = 'save-message success';
+      status.textContent = `Записей обновлено — ${selectedItems.length}`;
+    };
+    loadValueField();
+    refresh();
+    sectionSettings.showModal();
   }
 
   function note(item) {
@@ -409,10 +653,15 @@ import connectColumnFilters from './agent-column-filters.js';
       choice.append(el('span', 'tree-count', count));
     }
     else if (note(item)) choice.append(el('span', 'tree-meta', note(item)));
-    if (item.type === 'node') {
-      const { connected } = nodeDeviceStatus(item, allChildren.filter((child) => child.type === 'device'));
-      const dot = el('span', `tree-node-state${connected ? ' connected' : ''}`);
-      dot.setAttribute('aria-label', connected ? 'Подключено' : 'Нет связи');
+    if (item.type === 'node' || item.type === 'device') {
+      const connected = item.type === 'node'
+        ? nodeDeviceStatus(item, allChildren.filter((child) => child.type === 'device')).connected
+        : deviceIsConnected(item);
+      const [status] = pollingStatuses[connected ? 'connected' : 'disconnected'];
+      const dot = el('span', `tree-connection-state${connected ? ' connected' : ''}`);
+      dot.title = status;
+      dot.setAttribute('role', 'img');
+      dot.setAttribute('aria-label', status);
       choice.append(dot);
     }
     if (drafts.has(item.key)) {
@@ -423,6 +672,17 @@ import connectColumnFilters from './agent-column-filters.js';
     }
     choice.addEventListener('click', () => selectRecord(item, inDeviceCatalog));
     row.append(disclosure, choice);
+    if (Object.hasOwn(treeSettings, item.key)) {
+      const config = treeSettings[item.key];
+      const settings = button('tree-settings', '');
+      settings.title = config.label;
+      settings.setAttribute('aria-label', settings.title);
+      settings.setAttribute('aria-haspopup', 'dialog');
+      settings.setAttribute('aria-controls', sectionSettings.id);
+      settings.append(icon('settings'));
+      settings.addEventListener('click', () => openSectionSettings(item, config));
+      row.append(settings);
+    }
     li.append(row);
     if (children.length) {
       const list = el('ul');
@@ -568,14 +828,22 @@ import connectColumnFilters from './agent-column-filters.js';
     content.querySelector('.columns-config')?.focus();
   }
 
+  function addFilterRow(table, columns, filters) {
+    const row = table.tHead.insertRow();
+    row.className = 'column-filter-row';
+    for (const field of columns) row.insertCell().append(filters.control(field));
+  }
+
   function plainCollection(kind, caption, columns, items, readValue, onSelect, onApply, formatValue = String) {
     const defaults = columns.map(({ key }) => key);
     const { columns: ordered, pageSize, filterTree } = columnDisplay.layout(kind, columns, defaults);
     const settings = tableState(kind);
-    const filters = bindColumnFilters(columns, settings, (item, { key }) => readValue(item, key), () => {
+    const filters = bindColumnFilters(columns, settings, items, (item, { key }) => readValue(item, key), () => {
       settings.page = 1;
       renderRows();
     });
+    if (kind === 'diagnostics') diagnosticsColumnFilters = filters;
+    else tableColumnFilters = filters;
     const pane = el('div', 'collection');
     const toolbar = el('div', 'table-toolbar');
     const count = el('span', 'table-caption');
@@ -590,9 +858,7 @@ import connectColumnFilters from './agent-column-filters.js';
     }));
     pane.append(toolbar, filters.bar);
     const list = table(ordered.map(({ label }) => [label]), 'list-table collection-table');
-    ordered.forEach((field, index) => {
-      list.tHead.rows[0].cells[index].replaceChildren(el('div', 'column-label', field.label), filters.control(field));
-    });
+    addFilterRow(list, ordered, filters);
     const body = list.createTBody();
     const pager = tablePager(pageSize, settings, (page) => {
       body.replaceChildren();
@@ -699,24 +965,47 @@ import connectColumnFilters from './agent-column-filters.js';
     const row = body.insertRow();
     row.dataset.recordKey = item.key;
     row.addEventListener('click', (event) => {
-      if (!event.target.closest('button')) selectRecord(item, inDeviceCatalog);
+      if (!event.target.closest('button, details')) selectRecord(item, inDeviceCatalog);
     });
+    const linkColumn = ordered.findIndex((field) => field.type !== 'endpoint-list');
     ordered.forEach((field, index) => {
       const cell = row.insertCell();
       let destination = cell;
-      if (index === 0) {
+      if (index === linkColumn) {
         const entry = link(item, inDeviceCatalog);
         entry.textContent = '';
         entry.setAttribute('aria-label', `Открыть ${title(item)}`);
         cell.append(entry);
         destination = entry;
+      } else if (linkColumn === -1) {
+        cell.append(link(item, inDeviceCatalog), ' ');
       }
       fillCollectionCell(destination, item, field, showReferenceNames);
     });
   }
 
+  function endpointList(addresses) {
+    const [first, ...others] = addresses;
+    const address = el('span', 'table-endpoint', first ?? '—');
+    if (!others.length) return address;
+
+    const details = el('details', 'table-endpoints');
+    const summary = el('summary');
+    const count = el('span', 'tree-count table-endpoint-count', `+${others.length}`);
+    summary.setAttribute('aria-label', `${first}. Резервных подключений — ${addresses.length}.`);
+    summary.append(address, count);
+    const list = el('ul');
+    list.append(...others.map((endpoint) => el('li', 'table-endpoint', endpoint)));
+    details.append(summary, list);
+    return details;
+  }
+
   function fillCollectionCell(destination, item, field, showReferenceNames) {
     const value = fieldValue(item, field);
+    if (field.type === 'endpoint-list') {
+      destination.append(endpointList(value));
+      return;
+    }
     const display = formatted(field, value);
     if (field.type === 'uuid') {
       if (showReferenceNames && field.lookup && display !== '—') {
@@ -734,6 +1023,7 @@ import connectColumnFilters from './agent-column-filters.js';
 
   function sortValue(item, field, showReferenceNames) {
     const value = fieldValue(item, field);
+    if (field.type === 'endpoint-list') return value[0];
     if (Array.isArray(value)) return value.length;
     if (field.options || (showReferenceNames && field.lookup)) return formatted(field, value);
     if (typeof value === 'boolean') return Number(value);
@@ -759,13 +1049,23 @@ import connectColumnFilters from './agent-column-filters.js';
     if (kind === 'node') {
       const statuses = new Map(items.map((item) => [item.key, nodeDeviceStatus(item)]));
       columns = [
-        ...columns.map((field) => field.key === 'devices' ? { ...field, label: 'Всего устройств' } : field),
+        ...columns.map((field) => {
+          if (field.key === 'devices') return { ...field, label: 'Всего устройств' };
+          if (field.key === 'reserveConnections') return {
+            ...field, type: 'endpoint-list', description: 'Сортировка по первому резервному адресу.',
+            readValue: (item) => related(item, field.key)
+              .sort((a, b) => state(a).orderNumber - state(b).orderNumber)
+              .map((connection) => title(connection)),
+          };
+          return field;
+        }),
         ...nodeStatusColumns.map((field) => ({ ...field, readValue: (item) => statuses.get(item.key)[field.key] })),
       ];
     }
     const defaults = listColumns[kind];
     const { columns: ordered, pageSize, filterTree } = columnDisplay.layout(kind, columns, defaults);
-    const filters = bindColumnFilters(columns, settings, filterValue, () => refreshTable(true));
+    const filters = bindColumnFilters(columns, settings, items, filterValue, () => refreshTable(true));
+    tableColumnFilters = filters;
     const toolbar = el('div', 'table-toolbar');
     const caption = el('span', 'table-caption');
     toolbar.append(caption);
@@ -801,7 +1101,7 @@ import connectColumnFilters from './agent-column-filters.js';
       marker.setAttribute('aria-hidden', 'true');
       const keyLabel = el(field.computed ? 'span' : 'code', 'column-key', field.computed ? 'Расчёт' : field.key);
       control.append(el('span', 'column-label', field.label), keyLabel, marker);
-      cell.replaceChildren(control, filters.control(field));
+      cell.replaceChildren(control);
       control.addEventListener('click', () => {
         settings.descending = settings.sortKey === field.key && !settings.descending;
         settings.sortKey = field.key;
@@ -809,6 +1109,7 @@ import connectColumnFilters from './agent-column-filters.js';
       });
       return { cell, marker, field };
     });
+    addFilterRow(list, ordered, filters);
     const body = list.createTBody();
     const pager = tablePager(pageSize, settings, (page) => {
       body.replaceChildren();
@@ -827,6 +1128,7 @@ import connectColumnFilters from './agent-column-filters.js';
     };
     const candidates = () => filteredItems().map((item) => [item.key, columns.flatMap((field) => {
       const value = fieldValue(item, field);
+      if (field.type === 'endpoint-list') return value;
       const display = formatted(field, value);
       if (value == null || Array.isArray(value)) return [display];
       return [display, String(value)];
@@ -1016,7 +1318,7 @@ import connectColumnFilters from './agent-column-filters.js';
 
   function pollingState(item) {
     const active = state(item).active;
-    const connected = item.type === 'node' ? nodeDeviceStatus(item).connected : deviceIsWorking(item);
+    const connected = item.type === 'node' ? nodeDeviceStatus(item).connected : deviceIsConnected(item);
     return [active ? 'running' : 'stopped', connected ? 'connected' : 'disconnected'];
   }
 
@@ -1078,6 +1380,8 @@ import connectColumnFilters from './agent-column-filters.js';
   function renderRecord(revealKey) {
     tableSearch?.dispose();
     tableSearch = undefined;
+    tableColumnFilters?.dispose();
+    tableColumnFilters = undefined;
     refreshTable = undefined;
     const previousTreeFilter = tableTreeFilter;
     tableTreeFilter = undefined;
@@ -1188,6 +1492,7 @@ import connectColumnFilters from './agent-column-filters.js';
   const diagnosticsContent = document.getElementById('diagnostics-content');
 
   function renderDiagnostics() {
+    diagnosticsColumnFilters?.dispose();
     const columns = [
       { key: 'device', label: 'Устройство' }, { key: 'node', label: 'Узел' },
       { key: 'state', label: 'Состояние', options: Object.entries(pollingStatuses).map(([key, [label]]) => [key, label]) },
@@ -1218,7 +1523,10 @@ import connectColumnFilters from './agent-column-filters.js';
     if (diagnosticsTreeFilter) renderTree();
   });
   diagnostics.addEventListener('close', () => {
-    if (diagnostics.open || !diagnosticsTreeFilter) return;
+    if (diagnostics.open) return;
+    diagnosticsColumnFilters?.dispose();
+    diagnosticsColumnFilters = undefined;
+    if (!diagnosticsTreeFilter) return;
     diagnosticsTreeFilter = undefined;
     renderTree();
   });

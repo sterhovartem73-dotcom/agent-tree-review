@@ -67,12 +67,24 @@ const agentPrototypeModel = (() => {
   for (const [item, firstAddress] of [[device02, 30], [device03, 41]]) {
     item.children.push(...sampleTagNames.slice(1).map((name, index) => sampleTag(`${item.key}-${name}`, name, firstAddress + index + 1)));
   }
+  const sequentialBytes = record('bytes-sequential', 'bytes', {
+    name: '0_1_2_3', comment: 'Демонстрационная схема без перестановки байтов', code: 2,
+    uint16: '0_1', uint32: '0_1_2_3', float: '0_1_2_3', double: '0_1_2_3_4_5_6_7', string: '0_1',
+  });
+  for (const [node, address, port, orderNumber] of [
+    [4, '198.51.100.114', '502', 2],
+    [4, '203.0.113.14', '1502', 3],
+    [5, '203.0.113.15', '502', 1],
+  ]) {
+    const owner = nodeEntries.find((item) => item.key === `node${node}`);
+    const reserves = owner.children.find((item) => item.listType === 'reserve');
+    reserves.children.push(record(`reserve${node}-${orderNumber}`, 'reserve', { address, port, orderNumber }));
+  }
   const root = section('all', 'Возможные эндпоинты', 'tree', [
     section('nodes', 'Узлы', 'folder', nodeEntries, 'node'),
     catalog('endpoint-device', 'Device', 'device', 'device'),
     catalog('endpoint-tag', 'Tag', 'tag', 'tag'),
-    catalog('endpoint-reserve', 'ReserveConnection', 'node', 'reserve'),
-    section('schemes', 'Порядок байт', 'layers', [scheme], 'bytes'),
+    section('schemes', 'Порядок байт', 'layers', [scheme, sequentialBytes], 'bytes'),
     section('areas', 'Области', 'area', [area], 'area'),
     section('groups', 'Группы тегов', 'folder', [group], 'group'),
   ]);
@@ -121,17 +133,15 @@ const agentPrototypeModel = (() => {
     group: { tagsInGroupQueries: ['membership', 'groupQueryId'] },
   };
   const nodeStatusColumns = [
-    { key: 'connected', label: 'Связь узла', type: 'boolean', options: [[true, 'На связи'], [false, 'Нет связи']],
+    { key: 'connected', label: 'Связь узла', type: 'boolean', options: [[true, 'На связи'], [false, 'Не на связи']],
       description: 'Узел активен и хотя бы одно его устройство на связи.' },
-    { key: 'activeDeviceCount', label: 'Активные', type: 'integer', computed: true,
-      description: 'Устройства с включённым флагом Active, включая устройства без связи.' },
-    { key: 'workingDeviceCount', label: 'Работают', type: 'integer', computed: true,
-      description: 'Активные устройства на связи в активном узле.' },
-    { key: 'notWorkingDeviceCount', label: 'Не работают', type: 'integer', computed: true,
+    { key: 'workingDeviceCount', label: 'На связи', type: 'integer', computed: true,
+      description: 'Устройства, которые сейчас на связи.' },
+    { key: 'notWorkingDeviceCount', label: 'Не на связи', type: 'integer', computed: true,
       description: 'Устройства без связи и устройства с выключенным опросом.' },
   ];
   const listColumns = {
-    node: ['name', 'address', 'port', 'active', 'connected', 'devices', 'activeDeviceCount', 'workingDeviceCount', 'notWorkingDeviceCount', 'reserveConnections', 'id'],
+    node: ['name', 'address', 'port', 'active', 'connected', 'devices', 'workingDeviceCount', 'notWorkingDeviceCount', 'reserveConnections', 'id'],
     device: ['name', 'address', 'active', 'tags', 'pollPeriod', 'id', 'nodeId'],
     tag: ['name', 'publishName', 'address', 'type', 'active', 'deviceId', 'id'],
     reserve: ['address', 'port', 'orderNumber', 'nodeId', 'id'],
@@ -144,9 +154,12 @@ const agentPrototypeModel = (() => {
   const constraints = {
     name: { required: true, maxLength: 255 },
     port: { min: 1, max: 65535 },
+    reconnectInterval: { min: 100 },
     reconnectTimeout: { min: 100 },
+    readTimeout: { min: 100 },
+    writeTimeout: { min: 100 },
     addressesBeforeDelay: { min: 1, when: (d) => d.pollPeriodMode === 1, hint: 'Доступно в режиме AfterXAddresses' },
-    maxRegistersRequest: { min: 1, max: (d) => d.modbusReadFunction === 1 ? 712 : 125 },
+    maxRegistersRequest: { min: 1, max: (d) => d.modbusReadFunction === 1 ? 712 : 123 },
     parallelClients: { min: 1, max: 100 },
     factor: { when: (d) => d.recalc },
     offset: { when: (d) => d.recalc },
@@ -159,7 +172,7 @@ const agentPrototypeModel = (() => {
   };
   const overrides = {
     node: { address: { label: 'Адрес узла', required: true } },
-    device: { address: { label: 'Modbus Unit ID', min: 1, max: 255 } },
+    device: { address: { label: 'Modbus Unit ID', min: 1, max: 255 }, name: { maxLength: 30 } },
     tag: {
       address: { label: 'Адрес регистра' },
       orderBytesId: { when: (d) => !d.useDeviceOrderBytes, hint: 'Используется порядок байт устройства' },
