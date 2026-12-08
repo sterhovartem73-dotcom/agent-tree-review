@@ -38,11 +38,13 @@ export default function connectColumnDisplay(dialog, el, button) {
       order.splice(previous + 1, 0, key);
     });
     const visible = priorVisible.length ? [...priorVisible, ...base.filter((key) => !known.has(key))] : base;
+    // Older layouts outside tag tables saved false even when only the columns changed.
+    const savedTreeSync = saved?.treeSyncEnabled ?? (kind === 'tag' ? saved?.filterTree : undefined);
     return {
       order: [...new Set([...order, ...keys])],
       visible: new Set(visible.length ? visible : keys.slice(0, 1)),
       pageSize: pageSizes.includes(saved?.pageSize) ? saved.pageSize : defaultPageSize,
-      filterTree: saved?.filterTree === true,
+      filterTree: savedTreeSync !== false,
     };
   }
 
@@ -187,7 +189,9 @@ export default function connectColumnDisplay(dialog, el, button) {
     event.preventDefault();
     if (!editing?.draft.visible.size) return;
     const { kind, draft, onApply } = editing;
-    const saved = { order: [...draft.order], visible: [...draft.visible], pageSize: draft.pageSize, filterTree: draft.filterTree };
+    const saved = {
+      order: [...draft.order], visible: [...draft.visible], pageSize: draft.pageSize, treeSyncEnabled: draft.filterTree,
+    };
     memory.set(kind, saved);
     try { localStorage.setItem(storagePrefix + kind, JSON.stringify(saved)); }
     catch { /* Keep the layout for this tab if storage is unavailable. */ }

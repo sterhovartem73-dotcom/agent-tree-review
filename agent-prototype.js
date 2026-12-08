@@ -7,6 +7,8 @@ import connectColumnFilters from './agent-column-filters.js';
   const { root, entries, parents, metadata, fields, schema, relationships, listColumns, nodeStatusColumns, createDefaults } = agentPrototypeModel;
   const records = [...entries.values()].filter((item) => item.data);
   const byId = new Map(records.map((item) => [item.data.id, item]));
+  const recordTypes = Map.groupBy(records, (item) => item.type);
+  const relationIndexes = new Map();
   const catalogs = root.children.filter((item) => item.catalog);
   const deviceCatalog = entries.get('endpoint-device');
   const tree = document.getElementById('tree');
@@ -76,6 +78,11 @@ import connectColumnFilters from './agent-column-filters.js';
   let searchMatches = null;
   const searchAncestors = new Set();
   const searchDisclosures = new Map();
+  const searchPages = new Map();
+  const treePages = new Map();
+  const treePageSize = 100;
+  const autoExpandedTagBranches = 10;
+  let searchDeviceCount = 0;
   let tableTreeFilter;
   let diagnosticsTreeFilter;
   const tableSettings = new Map();
@@ -184,7 +191,9 @@ import connectColumnFilters from './agent-column-filters.js';
     }
     entries.set(item.key, item);
     parents.set(item.key, parent.key);
-    records.push(item);
+    if (!recordTypes.has(kind)) recordTypes.set(kind, []);
+    recordTypes.get(kind).push(item);
+    relationIndexes.clear();
     byId.set(data.id, item);
     return item;
   }
@@ -214,7 +223,11 @@ import connectColumnFilters from './agent-column-filters.js';
 
   function related(item, key) {
     const [kind, foreignKey] = relationships[item.type][key];
-    return records.filter((candidate) => candidate.type === kind && state(candidate)[foreignKey] === item.data.id);
+    const indexKey = `${kind}:${foreignKey}`;
+    if (!relationIndexes.has(indexKey)) {
+      relationIndexes.set(indexKey, Map.groupBy(recordTypes.get(kind) ?? [], (candidate) => state(candidate)[foreignKey]));
+    }
+    return relationIndexes.get(indexKey).get(item.data.id) ?? [];
   }
 
   function deviceIsConnected(item, nodeActive = state(parentOf(item)).active) {
@@ -246,7 +259,7 @@ import connectColumnFilters from './agent-column-filters.js';
 
   function childrenOf(item) {
     if (item.catalog) return [];
-    if (item.key === 'nodes') return records.filter((candidate) => candidate.type === 'node');
+    if (item.key === 'nodes') return recordTypes.get('node') ?? [];
     if (item.type === 'node') return [
       ...related(item, 'devices'),
       ...item.children.filter((child) => child.listType === 'reserve' && childrenOf(child).length),
@@ -258,7 +271,7 @@ import connectColumnFilters from './agent-column-filters.js';
   }
 
   function sectionItems(item) {
-    return item.catalog ? records.filter((candidate) => candidate.type === item.listType) : childrenOf(item);
+    return item.catalog ? recordTypes.get(item.listType) ?? [] : childrenOf(item);
   }
 
   function title(item, original = false) {
@@ -304,6 +317,11 @@ import connectColumnFilters from './agent-column-filters.js';
       const key = treeKey(part, selectedInDeviceCatalog && isDeviceBranchItem(part));
       expanded.add(key);
       searchDisclosures.delete(key);
+      treePages.delete(key);
+      searchPages.delete(key);
+      const projection = activeTreeFilter();
+      projection?.pages.delete(key);
+      projection?.disclosures.delete(key);
     }
   }
 
@@ -518,6 +536,8 @@ import connectColumnFilters from './agent-column-filters.js';
         return;
       }
       saved = recordsToSave;
+      relationIndexes.clear();
+      if (entries.get(selected).type === 'tag') tableTreeFilter = undefined;
       for (const item of selectedItems) {
         const draft = drafts.get(item.key);
         if (!draft) continue;
@@ -563,9 +583,11 @@ import connectColumnFilters from './agent-column-filters.js';
     searchMatches = matches;
     searchAncestors.clear();
     searchDisclosures.clear();
+    searchPages.clear();
     for (const key of matches ?? []) {
       pathTo(entries.get(key)).slice(0, -1).forEach((item) => searchAncestors.add(item.key));
     }
+    searchDeviceCount = [...searchAncestors].filter((key) => entries.get(key).type === 'device').length;
     if (matches) {
       for (const catalog of catalogs) {
         if (sectionItems(catalog).some(visibleInSearch)) searchAncestors.add(catalog.key);
@@ -595,28 +617,41 @@ import connectColumnFilters from './agent-column-filters.js';
     return (diagnostics.open && diagnosticsTreeFilter) || tableTreeFilter;
   }
 
-  function projectTableRows(scope, rows, enabled, source) {
+  function projectTableRows(scope, rows, filtering, sorting = false, source) {
     const active = activeTreeFilter();
     const previous = source === 'diagnostics' ? diagnosticsTreeFilter : tableTreeFilter;
     let projection;
-    if (enabled) {
+    if (filtering || sorting) {
+      const sameScope = previous?.scope === scope && previous.inDeviceCatalog === selectedInDeviceCatalog;
+      const order = sorting ? new Map(rows.map(({ key }, index) => [key, index])) : null;
       const matches = new Set(rows.map(({ key }) => key));
-      if (previous?.scope === scope && matches.size === previous.matches.size && [...matches].every((key) => previous.matches.has(key))) return;
+      if (sameScope && filtering === previous.filtering && sorting === Boolean(previous.order)
+        && matches.size === previous.matches.size && rows.every(({ key }, index) => sorting
+          ? previous.order.get(key) === index : previous.matches.has(key))) return;
       const keepEndpoints = scope !== root || source === 'diagnostics';
       const paths = new Set(keepEndpoints ? root.children.map(({ key }) => key) : []);
       const ancestors = new Set();
+      const tagDevices = new Set();
       const reveal = (path, inDeviceCatalog = false) => {
         path.forEach((item, index) => {
           paths.add(item.key);
           if (index < path.length - 1) ancestors.add(treeKey(item, inDeviceCatalog && isDeviceBranchItem(item)));
         });
       };
-      reveal(selectedPath(scope), selectedInDeviceCatalog);
-      for (const item of rows) {
-        reveal(pathTo(item));
-        if ((scope === deviceCatalog || selectedInDeviceCatalog) && isDeviceBranchItem(item)) reveal(deviceCatalogPath(item), true);
+      if (filtering) {
+        reveal(selectedPath(scope), selectedInDeviceCatalog);
+        for (const item of rows) {
+          const path = pathTo(item);
+          reveal(path);
+          if (item.type === 'tag') tagDevices.add(path.at(-2).key);
+          if ((scope === deviceCatalog || selectedInDeviceCatalog) && isDeviceBranchItem(item)) reveal(deviceCatalogPath(item), true);
+        }
       }
-      projection = { scope, matches, paths, ancestors, disclosures: new Map() };
+      projection = {
+        scope, matches, paths, ancestors, order, filtering, inDeviceCatalog: selectedInDeviceCatalog,
+        tagDeviceCount: tagDevices.size, pages: new Map(),
+        disclosures: sameScope && previous.filtering === filtering ? previous.disclosures : new Map(),
+      };
     }
     if (source === 'diagnostics') diagnosticsTreeFilter = projection;
     else tableTreeFilter = projection;
@@ -624,7 +659,7 @@ import connectColumnFilters from './agent-column-filters.js';
   }
 
   function visibleInTableTree(item, inDeviceCatalog, projection) {
-    return !projection || projection.paths.has(item.key)
+    return !projection?.filtering || projection.paths.has(item.key)
       || (inDeviceCatalog && projection.matches.has(deviceCatalog.key))
       || pathTo(item).some(({ key }) => projection.matches.has(key));
   }
@@ -633,8 +668,12 @@ import connectColumnFilters from './agent-column-filters.js';
     const branchKey = treeKey(item, inDeviceCatalog);
     const catalogBranch = inDeviceCatalog || item === deviceCatalog;
     const allChildren = item === deviceCatalog ? sectionItems(item) : childrenOf(item);
-    const candidates = catalogBranch ? filterCollection(allChildren, deviceCatalog) : allChildren.filter(visibleInSearch);
-    const children = projection ? candidates.filter((child) => visibleInTableTree(child, catalogBranch, projection)) : candidates;
+    const children = allChildren.filter((child) => (catalogBranch && searchMatches?.has(deviceCatalog.key) || visibleInSearch(child))
+      && visibleInTableTree(child, catalogBranch, projection));
+    if (projection?.order && children.some(({ key }) => projection.order.has(key))) {
+      const rank = ({ key }) => projection.order.get(key) ?? projection.order.size;
+      children.sort((a, b) => rank(a) - rank(b));
+    }
     const selectedHere = item.key === selected && inDeviceCatalog === selectedInDeviceCatalog;
     const li = el('li', item.key === 'all' ? 'tree-root' : item.type === 'section' ? 'tree-section' : '');
     const row = el('div', selectedHere ? 'tree-row selected' : 'tree-row');
@@ -647,12 +686,15 @@ import connectColumnFilters from './agent-column-filters.js';
       let count = children.length;
       if (item.catalog && item !== deviceCatalog) {
         const catalogItems = filterCollection(sectionItems(item), item);
-        count = projection?.matches.has(item.key) ? catalogItems.length
+        count = !projection?.filtering || projection.matches.has(item.key) ? catalogItems.length
           : catalogItems.filter((child) => visibleInTableTree(child, false, projection)).length;
       }
       choice.append(el('span', 'tree-count', count));
     }
-    else if (note(item)) choice.append(el('span', 'tree-meta', note(item)));
+    else {
+      const details = note(item);
+      if (details) choice.append(el('span', 'tree-meta', details));
+    }
     if (item.type === 'node' || item.type === 'device') {
       const connected = item.type === 'node'
         ? nodeDeviceStatus(item, allChildren.filter((child) => child.type === 'device')).connected
@@ -689,16 +731,40 @@ import connectColumnFilters from './agent-column-filters.js';
       list.id = `branch-${branchKey}`;
       disclosure.append(icon('chevron'));
       disclosure.setAttribute('aria-controls', list.id);
+      const canAutoExpand = item.type !== 'device'
+        || Math.max(searchDeviceCount, projection?.tagDeviceCount ?? 0) <= autoExpandedTagBranches;
       const isExpanded = () => projection?.disclosures.get(branchKey)
-        ?? (projection?.ancestors.has(branchKey) || (searchDisclosures.get(branchKey) ?? (searchAncestors.has(item.key) || expanded.has(branchKey))));
+        ?? (searchDisclosures.get(branchKey) ?? (expanded.has(branchKey)
+          || canAutoExpand && (projection?.ancestors.has(branchKey) || searchAncestors.has(item.key))));
+      let pager;
       const applyExpanded = () => {
         const open = isExpanded();
         disclosure.setAttribute('aria-expanded', String(open));
         disclosure.setAttribute('aria-label', `${open ? 'Свернуть' : 'Раскрыть'} ${label}`);
         list.hidden = !open;
+        if (!open) {
+          list.replaceChildren();
+          pager?.element.remove();
+          pager = undefined;
+          return;
+        }
+        const draw = (page) => list.replaceChildren(...page.map((child) => treeEntry(child, catalogBranch, projection)));
+        if (children.length <= treePageSize) {
+          draw(children);
+          return;
+        }
+        const pages = projection?.pages ?? (searchMatches ? searchPages : treePages);
+        if (!pages.has(branchKey)) {
+          const index = children.findIndex(({ key }) => key === selected);
+          pages.set(branchKey, { page: index < 0 ? 1 : Math.floor(index / treePageSize) + 1 });
+        }
+        pager = tablePager(treePageSize, pages.get(branchKey), draw, `Страницы ветки ${label}`);
+        pager.element.classList.add('tree-pager');
+        li.insertBefore(pager.element, list);
+        pager.setRows(children);
       };
       disclosure.addEventListener('click', () => {
-        if (projection) projection.disclosures.set(branchKey, !isExpanded());
+        if (projection?.filtering) projection.disclosures.set(branchKey, !isExpanded());
         else if (searchMatches) searchDisclosures.set(branchKey, !isExpanded());
         else {
           if (expanded.has(branchKey)) expanded.delete(branchKey);
@@ -707,9 +773,8 @@ import connectColumnFilters from './agent-column-filters.js';
         }
         applyExpanded();
       });
-      list.append(...children.map((child) => treeEntry(child, catalogBranch, projection)));
-      applyExpanded();
       li.append(list);
+      applyExpanded();
     }
     return li;
   }
@@ -717,7 +782,9 @@ import connectColumnFilters from './agent-column-filters.js';
   function renderTree() {
     const projection = activeTreeFilter();
     treeFilterStatus.hidden = !projection;
-    treeFilterStatus.textContent = projection ? `По фильтрам таблицы · ${projection.matches.size}` : '';
+    treeFilterStatus.textContent = projection?.filtering
+      ? `По фильтрам таблицы · ${projection.matches.size}${projection.order ? ' · с сортировкой' : ''}`
+      : projection?.order ? 'По сортировке таблицы' : '';
     tree.replaceChildren(treeEntry(root, false, projection));
   }
 
@@ -752,9 +819,9 @@ import connectColumnFilters from './agent-column-filters.js';
     return tableSettings.get(key);
   }
 
-  function tablePager(pageSize, settings, draw) {
+  function tablePager(pageSize, settings, draw, label = 'Страницы таблицы') {
     const element = el('nav', 'table-pager');
-    element.setAttribute('aria-label', 'Страницы таблицы');
+    element.setAttribute('aria-label', label);
     const range = el('span', 'table-caption');
     range.setAttribute('role', 'status');
     const controls = el('div', 'table-page-controls');
@@ -890,7 +957,7 @@ import connectColumnFilters from './agent-column-filters.js';
       count.textContent = rows.length === items.length ? String(items.length) : `${rows.length} из ${items.length}`;
       pager.setRows(rows);
       empty.hidden = Boolean(rows.length);
-      projectTableRows(entries.get(selected), rows, filterTree && settings.filters.size > 0, kind);
+      projectTableRows(entries.get(selected), rows, filterTree && settings.filters.size > 0, false, kind);
     }
     renderRows();
     return pane;
@@ -1030,9 +1097,7 @@ import connectColumnFilters from './agent-column-filters.js';
     return value;
   }
 
-  function compareRows(a, b, field, descending, showReferenceNames) {
-    const left = sortValue(a, field, showReferenceNames);
-    const right = sortValue(b, field, showReferenceNames);
+  function compareValues(left, right, descending) {
     const leftEmpty = left == null || left === '';
     const rightEmpty = right == null || right === '';
     if (leftEmpty || rightEmpty) return Number(leftEmpty) - Number(rightEmpty);
@@ -1053,7 +1118,7 @@ import connectColumnFilters from './agent-column-filters.js';
           if (field.key === 'devices') return { ...field, label: 'Всего устройств' };
           if (field.key === 'reserveConnections') return {
             ...field, type: 'endpoint-list', description: 'Сортировка по первому резервному адресу.',
-            readValue: (item) => related(item, field.key)
+            readValue: (item) => [...related(item, field.key)]
               .sort((a, b) => state(a).orderNumber - state(b).orderNumber)
               .map((connection) => title(connection)),
           };
@@ -1137,7 +1202,10 @@ import connectColumnFilters from './agent-column-filters.js';
     function sortedRows(visible) {
       const rows = filteredItems().filter((item) => !matches || matches.has(item.key));
       const sortField = visible.find((field) => field.key === settings.sortKey);
-      if (sortField) rows.sort((a, b) => compareRows(a, b, sortField, settings.descending, scope.catalog));
+      if (sortField) {
+        const keys = new Map(rows.map((item) => [item.key, sortValue(item, sortField, scope.catalog)]));
+        rows.sort((a, b) => compareValues(keys.get(a.key), keys.get(b.key), settings.descending));
+      }
       return rows;
     }
 
@@ -1159,7 +1227,8 @@ import connectColumnFilters from './agent-column-filters.js';
       caption.textContent = `${count} · ${schema[kind].viewModel}`;
       pager.setRows(rows);
       empty.hidden = Boolean(rows.length);
-      projectTableRows(scope, rows, filterTree && (settings.filters.size > 0 || matches !== null));
+      projectTableRows(scope, rows, filterTree && (settings.filters.size > 0 || matches !== null),
+        filterTree && ordered.some(({ key }) => key === settings.sortKey));
     }
 
     tableSearch = connectSearch(searchBox, candidates, (result) => {
@@ -1183,7 +1252,7 @@ import connectColumnFilters from './agent-column-filters.js';
 
   function choices(field) {
     if (field.lookup) {
-      return records.filter((item) => item.type === field.lookup).map((item) => [item.data.id, referenceLabel(item)]);
+      return (recordTypes.get(field.lookup) ?? []).map((item) => [item.data.id, referenceLabel(item)]);
     }
     return field.options;
   }
@@ -1384,9 +1453,9 @@ import connectColumnFilters from './agent-column-filters.js';
     tableColumnFilters = undefined;
     refreshTable = undefined;
     const previousTreeFilter = tableTreeFilter;
-    tableTreeFilter = undefined;
     const origin = entries.get(selected);
     const item = creation?.item ?? origin;
+    if (item.type !== 'tag' || !tableTreeFilter?.matches.has(item.key)) tableTreeFilter = undefined;
     const crumbs = document.getElementById('breadcrumbs');
     const statuses = document.getElementById('record-statuses');
     const path = selectedPath(origin);
@@ -1467,6 +1536,8 @@ import connectColumnFilters from './agent-column-filters.js';
     const draft = drafts.get(selected);
     if (!draft || !validateDraft(item)) return;
     saved.set(selected, draft);
+    relationIndexes.clear();
+    if (item.type === 'tag') tableTreeFilter = undefined;
     drafts.delete(selected);
     expandSelectedPath(item);
     const retained = persist();

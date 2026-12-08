@@ -193,6 +193,9 @@ th[aria-sort] .sort-marker { color: var(--text-link); }
 .collection-scroll { overflow: auto; border-radius: 6px; }
 .table-pager, .table-page-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
 .table-pager { position: sticky; top: 0; z-index: 3; justify-content: space-between; padding-block: .35rem; margin-bottom: .35rem; background: var(--bg-app); }
+.tree-pager { position: static; justify-content: flex-start; margin: .15rem 0 .25rem 1.4rem; background: none; }
+.tree-pager .table-page-controls { gap: .3rem; }
+.tree-pager .button { min-height: 24px; padding: .15rem .35rem; }
 .table-page-controls { color: var(--text-muted); font-size: .88rem; }
 .table-page-controls .field-control { width: 4.5rem; text-align: center; }
 .collection-table th, .collection-table td { min-width: 7rem; white-space: nowrap; }

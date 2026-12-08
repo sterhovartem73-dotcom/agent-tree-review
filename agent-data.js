@@ -82,8 +82,8 @@ const agentPrototypeModel = (() => {
   }
   const root = section('all', 'Возможные эндпоинты', 'tree', [
     section('nodes', 'Узлы', 'folder', nodeEntries, 'node'),
-    catalog('endpoint-device', 'Device', 'device', 'device'),
-    catalog('endpoint-tag', 'Tag', 'tag', 'tag'),
+    catalog('endpoint-device', 'Устройства', 'device', 'device'),
+    catalog('endpoint-tag', 'Теги', 'tag', 'tag'),
     section('schemes', 'Порядок байт', 'layers', [scheme, sequentialBytes], 'bytes'),
     section('areas', 'Области', 'area', [area], 'area'),
     section('groups', 'Группы тегов', 'folder', [group], 'group'),
