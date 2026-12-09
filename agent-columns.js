@@ -1,7 +1,7 @@
 const storagePrefix = 'agent-column-layout-v1:';
 const pageSizes = [5, 10, 25, 50, 100];
 export const recordGridKinds = new Set(['node', 'device', 'tag']);
-export const recordGridPageSizes = [50, 100, 500];
+export const recordGridPageSizes = [20, 50, 100];
 
 function pageSizesFor(kind) {
   return recordGridKinds.has(kind) ? recordGridPageSizes : pageSizes;
@@ -48,7 +48,7 @@ export default function connectColumnDisplay(dialog, el, button) {
     return {
       order: [...new Set([...order, ...keys])],
       visible: new Set(visible.length ? visible : keys.slice(0, 1)),
-      pageSize: sizes.includes(saved?.pageSize) ? saved.pageSize : recordGridKinds.has(kind) ? 50 : 25,
+      pageSize: sizes.includes(saved?.pageSize) ? saved.pageSize : recordGridKinds.has(kind) ? recordGridPageSizes[0] : 25,
       filterTree: savedTreeSync !== false,
     };
   }

@@ -1,4 +1,4 @@
-import schema from './agent-schema.js?v=1020ede6b497d027';
+import schema from './agent-schema.js?v=172744663c8a407f';
 
 const agentPrototypeModel = (() => {
   let serial = 0;

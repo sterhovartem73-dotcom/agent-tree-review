@@ -1,7 +1,7 @@
-import agentPrototypeModel from './agent-data.js?v=1020ede6b497d027';
-import connectSearch from './agent-search.js?v=1020ede6b497d027';
-import connectColumnDisplay, { recordGridKinds, recordGridPageSizes } from './agent-columns.js?v=1020ede6b497d027';
-import connectColumnFilters from './agent-column-filters.js?v=1020ede6b497d027';
+import agentPrototypeModel from './agent-data.js?v=172744663c8a407f';
+import connectSearch from './agent-search.js?v=172744663c8a407f';
+import connectColumnDisplay, { recordGridKinds, recordGridPageSizes } from './agent-columns.js?v=172744663c8a407f';
+import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
 
 (() => {
   const { root, general, entries, parents, metadata, fields, schema, relationships, listColumns, nodeStatusColumns, createDefaults } = agentPrototypeModel;
@@ -88,6 +88,8 @@ import connectColumnFilters from './agent-column-filters.js?v=1020ede6b497d027';
   const searchDisclosures = new Map();
   const searchPages = new Map();
   const treePages = new Map();
+  const treeTagPageSizes = new Map(Object.entries(restored.treeTagPageSizes ?? {})
+    .filter(([, size]) => recordGridPageSizes.includes(size)));
   const treePageSize = 100;
   const autoExpandedTagBranches = 10;
   let searchDeviceCount = 0;
@@ -107,6 +109,7 @@ import connectColumnFilters from './agent-column-filters.js?v=1020ede6b497d027';
     try {
       localStorage.setItem(storageKey, JSON.stringify({
         schemaVersion: 2, expanded: [...expanded], selected, selectedInDeviceCatalog, saved: Object.fromEntries(recordsToSave),
+        treeTagPageSizes: Object.fromEntries(treeTagPageSizes),
       }));
       return true;
     } catch { return false; }
@@ -775,18 +778,30 @@ import connectColumnFilters from './agent-column-filters.js?v=1020ede6b497d027';
           return;
         }
         const draw = (page) => list.replaceChildren(...page.map((child) => treeEntry(child, catalogBranch, projection)));
-        if (children.length <= treePageSize) {
+        const isTagBranch = item.type === 'device';
+        const minimumPageSize = isTagBranch ? recordGridPageSizes[0] : treePageSize;
+        if (children.length <= minimumPageSize) {
           draw(children);
           return;
         }
+        const pageSize = (isTagBranch ? treeTagPageSizes.get(branchKey) : undefined) ?? minimumPageSize;
         const pages = projection?.pages ?? (searchMatches ? searchPages : treePages);
         if (!pages.has(branchKey)) {
           const index = children.findIndex(({ key }) => key === selected);
-          pages.set(branchKey, { page: index < 0 ? 1 : Math.floor(index / treePageSize) + 1 });
+          pages.set(branchKey, { page: index < 0 ? 1 : Math.floor(index / pageSize) + 1 });
         }
-        pager = tablePager(treePageSize, pages.get(branchKey), draw, `Страницы ветки ${label}`);
-        pager.element.classList.add('tree-pager');
-        li.insertBefore(pager.element, list);
+        const settings = pages.get(branchKey);
+        if (isTagBranch) {
+          pager = treeTagPager(pageSize, settings, draw, label, (size) => {
+            treeTagPageSizes.set(branchKey, size);
+            persist();
+          });
+          list.after(pager.element);
+        } else {
+          pager = tablePager(pageSize, settings, draw, `Страницы ветки ${label}`);
+          pager.element.classList.add('tree-pager');
+          li.insertBefore(pager.element, list);
+        }
         pager.setRows(children);
       };
       disclosure.addEventListener('click', () => {
@@ -917,16 +932,49 @@ import connectColumnFilters from './agent-column-filters.js?v=1020ede6b497d027';
     return { element, setRows };
   }
 
+  function pageSizeSelect(pageSize, label) {
+    const size = el('select', 'field-control grid-page-size');
+    size.setAttribute('aria-label', label);
+    size.append(...recordGridPageSizes.map((option) => new Option(String(option), String(option))));
+    size.value = String(pageSize);
+    return size;
+  }
+
+  function treeTagPager(pageSize, settings, draw, label, onPageSize) {
+    const element = el('nav', 'tree-tag-pager');
+    element.setAttribute('aria-label', `Страницы тегов ${label}`);
+    const previous = button('grid-page-button', '‹');
+    previous.setAttribute('aria-label', 'Предыдущая страница тегов');
+    const number = el('span', 'tree-tag-page-number');
+    number.setAttribute('role', 'status');
+    const next = button('grid-page-button', '›');
+    next.setAttribute('aria-label', 'Следующая страница тегов');
+    const size = pageSizeSelect(pageSize, 'Тегов на странице');
+    element.append(previous, number, next, size);
+
+    const pager = paginate(pageSize, settings, draw, ({ page, pages }) => {
+      number.textContent = `${page} / ${pages}`;
+      previous.disabled = page === 1;
+      next.disabled = page === pages;
+    });
+    previous.addEventListener('click', () => pager.goTo(settings.page - 1));
+    next.addEventListener('click', () => pager.goTo(settings.page + 1));
+    size.addEventListener('change', () => {
+      const value = Number(size.value);
+      if (!recordGridPageSizes.includes(value)) return;
+      onPageSize(value);
+      pager.setPageSize(value);
+    });
+    return { element, setRows: pager.setRows };
+  }
+
   function recordGridPager(pageSize, settings, draw, onPageSize) {
     const element = el('nav', 'grid-pager');
     element.setAttribute('aria-label', 'Страницы таблицы');
     const range = el('span', 'grid-page-range');
     range.setAttribute('role', 'status');
     const actions = el('div', 'grid-pager-actions');
-    const size = el('select', 'field-control grid-page-size');
-    size.setAttribute('aria-label', 'Строк на странице');
-    size.append(...recordGridPageSizes.map((option) => new Option(String(option), String(option))));
-    size.value = String(pageSize);
+    const size = pageSizeSelect(pageSize, 'Строк на странице');
     const sizeLabel = el('label', 'grid-page-size-label', 'Строк на странице');
     sizeLabel.append(size);
     const controls = el('div', 'grid-page-controls');

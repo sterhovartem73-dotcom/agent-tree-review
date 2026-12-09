@@ -282,6 +282,18 @@ th[aria-sort] .sort-marker { color: var(--text-link); }
 .tree-pager { position: static; justify-content: flex-start; margin: .15rem 0 .25rem 1.4rem; background: none; }
 .tree-pager .table-page-controls { gap: .3rem; }
 .tree-pager .button { min-height: 24px; padding: .15rem .35rem; }
+.tree-tag-pager {
+  display: flex;
+  align-items: center;
+  gap: .3rem;
+  margin: .25rem .25rem .4rem 1.4rem;
+  padding-top: .3rem;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: .75rem;
+}
+.tree-tag-page-number { flex: 1; text-align: center; white-space: nowrap; }
+.tree-tag-pager .grid-page-size.field-control { width: 3.6rem; }
 .table-page-controls { color: var(--text-muted); font-size: .88rem; }
 .table-page-controls .field-control { width: 4.5rem; text-align: center; }
 .collection-table th, .collection-table td { min-width: 7rem; white-space: nowrap; }
