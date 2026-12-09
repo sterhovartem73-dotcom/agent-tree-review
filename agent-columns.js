@@ -1,6 +1,11 @@
 const storagePrefix = 'agent-column-layout-v1:';
 const pageSizes = [5, 10, 25, 50, 100];
-const defaultPageSize = 25;
+export const recordGridKinds = new Set(['node', 'device', 'tag']);
+export const recordGridPageSizes = [50, 100, 500];
+
+function pageSizesFor(kind) {
+  return recordGridKinds.has(kind) ? recordGridPageSizes : pageSizes;
+}
 
 export default function connectColumnDisplay(dialog, el, button) {
   const form = dialog.querySelector('form');
@@ -11,7 +16,6 @@ export default function connectColumnDisplay(dialog, el, button) {
   const pageSize = document.getElementById('column-page-size');
   const treeFilter = document.getElementById('column-tree-filter');
   const preview = document.getElementById('column-preview-content');
-  pageSize.append(...pageSizes.map((size) => new Option(String(size), String(size))));
   const memory = new Map();
   let editing;
   let draggedKey;
@@ -40,10 +44,11 @@ export default function connectColumnDisplay(dialog, el, button) {
     const visible = priorVisible.length ? [...priorVisible, ...base.filter((key) => !known.has(key))] : base;
     // Older layouts outside tag tables saved false even when only the columns changed.
     const savedTreeSync = saved?.treeSyncEnabled ?? (kind === 'tag' ? saved?.filterTree : undefined);
+    const sizes = pageSizesFor(kind);
     return {
       order: [...new Set([...order, ...keys])],
       visible: new Set(visible.length ? visible : keys.slice(0, 1)),
-      pageSize: pageSizes.includes(saved?.pageSize) ? saved.pageSize : defaultPageSize,
+      pageSize: sizes.includes(saved?.pageSize) ? saved.pageSize : recordGridKinds.has(kind) ? 50 : 25,
       filterTree: savedTreeSync !== false,
     };
   }
@@ -56,6 +61,21 @@ export default function connectColumnDisplay(dialog, el, button) {
   function layout(kind, columns, defaults) {
     const saved = preferences(kind, columns, defaults);
     return { columns: displayedColumns(columns, saved), pageSize: saved.pageSize, filterTree: saved.filterTree };
+  }
+
+  function savePreferences(kind, draft) {
+    memory.set(kind, {
+      order: [...draft.order], visible: [...draft.visible], pageSize: draft.pageSize, treeSyncEnabled: draft.filterTree,
+    });
+    try { localStorage.setItem(storagePrefix + kind, JSON.stringify(memory.get(kind))); }
+    catch { /* Keep the layout for this tab if storage is unavailable. */ }
+  }
+
+  function setPageSize(kind, columns, defaults, size) {
+    if (!pageSizesFor(kind).includes(size)) return;
+    const draft = preferences(kind, columns, defaults);
+    draft.pageSize = size;
+    savePreferences(kind, draft);
   }
 
   function updatePreview() {
@@ -189,19 +209,15 @@ export default function connectColumnDisplay(dialog, el, button) {
     event.preventDefault();
     if (!editing?.draft.visible.size) return;
     const { kind, draft, onApply } = editing;
-    const saved = {
-      order: [...draft.order], visible: [...draft.visible], pageSize: draft.pageSize, treeSyncEnabled: draft.filterTree,
-    };
-    memory.set(kind, saved);
-    try { localStorage.setItem(storagePrefix + kind, JSON.stringify(saved)); }
-    catch { /* Keep the layout for this tab if storage is unavailable. */ }
+    savePreferences(kind, draft);
     dialog.close();
-    onApply(saved.pageSize);
+    onApply(draft.pageSize);
   });
 
   function open({ kind, caption, columns, defaults, renderPreview, onApply }) {
     context.textContent = caption;
     editing = { kind, columns, defaults, renderPreview, onApply, draft: preferences(kind, columns, defaults) };
+    pageSize.replaceChildren(...pageSizesFor(kind).map((size) => new Option(String(size), String(size))));
     list.scrollTop = 0;
     preview.replaceChildren();
     render();
@@ -209,5 +225,5 @@ export default function connectColumnDisplay(dialog, el, button) {
     list.querySelector('input')?.focus();
   }
 
-  return { layout, open };
+  return { layout, open, setPageSize };
 }

@@ -89,6 +89,11 @@ const agentPrototypeModel = (() => {
     section('groups', 'Группы тегов', 'folder', [group], 'group'),
   ]);
 
+  for (let number = 1; number <= 100; number++) {
+    const name = `demoTag${String(number).padStart(3, '0')}`;
+    device01.children.push(sampleTag(name, name, 1000 + number));
+  }
+
   const entries = new Map();
   const parents = new Map();
   function index(item, parent) {
