@@ -16,7 +16,7 @@ export function runRegexSearch(pattern, getCandidates, onResult) {
   try { new RegExp(pattern, 'iu'); }
   catch { finish(null, 'Некорректное регулярное выражение.'); return stop; }
 
-  try { worker = new Worker(new URL('./agent-search-worker.js', import.meta.url)); }
+  try { worker = new Worker(new URL('./agent-search-worker.js?v=1020ede6b497d027', import.meta.url)); }
   catch { finish(null, 'Режим регулярных выражений недоступен.'); return stop; }
 
   watchdog = setTimeout(() => finish(null, 'Не удалось запустить поиск.'), 4000);

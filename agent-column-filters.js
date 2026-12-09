@@ -1,4 +1,4 @@
-import { runRegexSearch } from './agent-search.js';
+import { runRegexSearch } from './agent-search.js?v=1020ede6b497d027';
 
 function filterOptions(field) {
   return field.options ?? (field.type === 'boolean' ? [[true, 'Да'], [false, 'Нет']] : undefined);

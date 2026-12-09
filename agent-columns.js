@@ -214,8 +214,9 @@ export default function connectColumnDisplay(dialog, el, button) {
     onApply(draft.pageSize);
   });
 
-  function open({ kind, caption, columns, defaults, renderPreview, onApply }) {
+  function open({ kind, caption, columns, defaults, renderPreview, onApply, allowTreeSync = true }) {
     context.textContent = caption;
+    treeFilter.closest('label').hidden = !allowTreeSync;
     editing = { kind, columns, defaults, renderPreview, onApply, draft: preferences(kind, columns, defaults) };
     pageSize.replaceChildren(...pageSizesFor(kind).map((size) => new Option(String(size), String(size))));
     list.scrollTop = 0;

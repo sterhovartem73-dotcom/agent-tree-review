@@ -97,6 +97,7 @@ export default {
     ],
   },
   bytes: {
+    createModel: "OrderBytesCreateModel",
     viewModel: "OrderBytesViewModel",
     updateModel: "OrderBytesUpdateModel",
     writable: ["name","comment","uint16","uint32","float","double","string","code"],
@@ -115,6 +116,7 @@ export default {
     ],
   },
   area: {
+    createModel: "AreaInfoCreateModel",
     viewModel: "AreaInfoViewModel",
     updateModel: "AreaInfoUpdateModel",
     writable: ["name","description","code"],

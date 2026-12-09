@@ -1,10 +1,10 @@
-import agentPrototypeModel from './agent-data.js';
-import connectSearch from './agent-search.js';
-import connectColumnDisplay, { recordGridKinds, recordGridPageSizes } from './agent-columns.js';
-import connectColumnFilters from './agent-column-filters.js';
+import agentPrototypeModel from './agent-data.js?v=1020ede6b497d027';
+import connectSearch from './agent-search.js?v=1020ede6b497d027';
+import connectColumnDisplay, { recordGridKinds, recordGridPageSizes } from './agent-columns.js?v=1020ede6b497d027';
+import connectColumnFilters from './agent-column-filters.js?v=1020ede6b497d027';
 
 (() => {
-  const { root, entries, parents, metadata, fields, schema, relationships, listColumns, nodeStatusColumns, createDefaults } = agentPrototypeModel;
+  const { root, general, entries, parents, metadata, fields, schema, relationships, listColumns, nodeStatusColumns, createDefaults } = agentPrototypeModel;
   const records = [...entries.values()].filter((item) => item.data);
   const byId = new Map(records.map((item) => [item.data.id, item]));
   const recordTypes = Map.groupBy(records, (item) => item.type);
@@ -12,6 +12,8 @@ import connectColumnFilters from './agent-column-filters.js';
   const catalogs = root.children.filter((item) => item.catalog);
   const deviceCatalog = entries.get('endpoint-device');
   const tree = document.getElementById('tree');
+  const generalLink = document.getElementById('general-link');
+  const recordHeader = document.querySelector('#modbus-panel .record-header');
   const treeFilterStatus = document.getElementById('tree-table-filter-status');
   const content = document.getElementById('editor-content');
   const viewsNav = document.getElementById('record-views');
@@ -44,7 +46,13 @@ import connectColumnFilters from './agent-column-filters.js';
   };
   const storageKey = 'agent-prototype-v1';
   const createdPrefix = `${storageKey}:created:`;
-  const initialOpen = ['all', 'nodes', 'node4', 'device01', 'node1', 'schemes', 'areas'];
+  const initialOpen = ['all'];
+  const createLabels = {
+    node: { section: 'nodes', title: 'Новый узел', submit: 'Создать узел', saved: 'Узел добавлен' },
+    device: { title: 'Новое устройство', saved: 'Устройство добавлено' },
+    area: { section: 'areas', title: 'Новая область', add: 'Добавить область', saved: 'Область добавлена' },
+    bytes: { section: 'schemes', title: 'Новая схема порядка байт', add: 'Добавить схему', saved: 'Схема добавлена' },
+  };
 
   function restore() {
     try { return JSON.parse(localStorage.getItem(storageKey)) ?? {}; }
@@ -69,10 +77,11 @@ import connectColumnFilters from './agent-column-filters.js';
   const drafts = new Map();
   const pendingCreations = new Map();
   let creation;
-  let selected = entries.get(restored.selected)?.key ?? 'nodes';
+  let selected = entries.get(restored.selected)?.key ?? general.children[0].key;
   let selectedInDeviceCatalog = Boolean(restored.selectedInDeviceCatalog) && isDeviceBranchItem(entries.get(selected));
   if (selected === deviceCatalog.key) expanded.add(deviceCatalog.key);
   let selectedView;
+  let lastEndpointSelection;
   let binding = new Map();
   let searchMatches = null;
   const searchAncestors = new Set();
@@ -113,7 +122,7 @@ import connectColumnFilters from './agent-column-filters.js';
       try { restored.push(JSON.parse(localStorage.getItem(key))); }
       catch { /* Skip records that cannot be read. */ }
     }
-    for (const kind of ['node', 'device']) {
+    for (const kind of Object.keys(createDefaults)) {
       for (const record of restored) {
         if (record?.kind === kind) registerCreated(kind, record.data, record.reserveConnections);
       }
@@ -183,11 +192,13 @@ import connectColumnFilters from './agent-column-filters.js';
 
   function registerCreated(kind, data, reserveConnections) {
     if (!schema[kind]?.createModel || typeof data?.id !== 'string' || byId.has(data.id)) return;
-    const parent = kind === 'node' ? entries.get('nodes') : byId.get(data.nodeId);
+    const section = createLabels[kind]?.section;
+    const parent = section ? entries.get(section) : byId.get(data.nodeId);
     if (!parent || (kind === 'device' && parent.type !== 'node')) return;
 
     const item = { key: data.id, type: kind, data, children: [], connected: false };
     registerRecord(item, parent);
+    if (general.children.includes(parent)) parent.children.push(item);
     if (kind === 'node') {
       const reserves = {
         key: `reserves-${item.key}`, type: 'section', title: 'Резервные подключения',
@@ -206,7 +217,7 @@ import connectColumnFilters from './agent-column-filters.js';
   }
 
   function createTitle(kind) {
-    return kind === 'node' ? 'Новый узел' : 'Новое устройство';
+    return createLabels[kind].title;
   }
 
   function openCreate(kind, owner) {
@@ -332,16 +343,26 @@ import connectColumnFilters from './agent-column-filters.js';
     }
   }
 
-  function selectRecord(item, inDeviceCatalog = false) {
+  function selectRecord(item, inDeviceCatalog = false, view) {
+    if (generalSection(item) && !generalSection(entries.get(selected))) {
+      lastEndpointSelection = { item: entries.get(selected), inDeviceCatalog: selectedInDeviceCatalog, view: selectedView };
+    }
     creation = undefined;
     selected = item.key;
     selectedInDeviceCatalog = inDeviceCatalog && isDeviceBranchItem(item);
-    selectedView = undefined;
+    selectedView = view;
     expandSelectedPath(item);
     persist();
     renderTree();
     renderRecord();
-    if (document.activeElement?.tagName === 'BODY') tree.querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
+    if (document.activeElement?.tagName === 'BODY') {
+      const current = generalSection(item) ? generalLink : tree.querySelector('[aria-current="true"]');
+      current?.focus({ preventScroll: true });
+    }
+  }
+
+  function generalSection(item) {
+    return general.children.find((section) => section === item || section.key === parents.get(item.key));
   }
 
   function deviceAddressConflict(items, changes) {
@@ -785,6 +806,8 @@ import connectColumnFilters from './agent-column-filters.js';
   }
 
   function renderTree() {
+    if (generalSection(entries.get(selected))) generalLink.setAttribute('aria-current', 'page');
+    else generalLink.removeAttribute('aria-current');
     const projection = tableTreeFilter;
     treeFilterStatus.hidden = !projection;
     treeFilterStatus.textContent = projection?.filtering
@@ -1198,6 +1221,7 @@ import connectColumnFilters from './agent-column-filters.js';
   function renderCollection(kind, items, owner, revealKey) {
     const settings = tableState(currentTableKey());
     const scope = owner ?? entries.get(selected);
+    const inGeneral = Boolean(generalSection(scope));
     const inDeviceCatalog = scope === deviceCatalog || (selectedInDeviceCatalog && kind === 'tag');
     const isGrid = recordGridKinds.has(kind);
     let columns = fields[kind];
@@ -1227,7 +1251,7 @@ import connectColumnFilters from './agent-column-filters.js';
     toolbar.append(caption);
     const actions = el('div', 'table-actions');
     actions.append(columnSettingsButton({
-      kind, caption: schema[kind].viewModel, columns, defaults,
+      kind, caption: schema[kind].viewModel, columns, defaults, allowTreeSync: !inGeneral,
       renderPreview: (visible) => tablePreview(visible, sortedRows(visible),
         (cell, item, field) => fillCollectionCell(cell, item, field, scope.catalog), true),
       onApply: (newPageSize) => {
@@ -1235,8 +1259,8 @@ import connectColumnFilters from './agent-column-filters.js';
         refreshColumnLayout();
       },
     }));
-    if (kind === 'node' || (kind === 'device' && (scope.type === 'node' || scope.catalog))) {
-      const add = button('button primary create-record', createTitle(kind));
+    if (general.children.includes(scope) || kind === 'node' || (kind === 'device' && (scope.type === 'node' || scope.catalog))) {
+      const add = button('button primary create-record', createLabels[kind].add ?? createTitle(kind));
       add.prepend(icon('plus'));
       add.addEventListener('click', () => openCreate(kind, kind === 'device' ? scope : undefined));
       actions.append(add);
@@ -1311,7 +1335,7 @@ import connectColumnFilters from './agent-column-filters.js';
     let appliedQuery = settings.query ?? '';
     const filteredItems = () => {
       const filterScope = inDeviceCatalog && searchMatches?.has(deviceCatalog.key) ? deviceCatalog : scope;
-      return filters.applyTo(filterCollection(items, filterScope));
+      return filters.applyTo(inGeneral ? items : filterCollection(items, filterScope));
     };
     const candidates = () => filteredItems().map((item) => [item.key, columns.flatMap((field) => {
       const value = fieldValue(item, field);
@@ -1349,8 +1373,10 @@ import connectColumnFilters from './agent-column-filters.js';
       caption.textContent = `${count} · ${schema[kind].viewModel}`;
       pager.setRows(rows);
       emptyNotice.hidden = Boolean(rows.length);
-      projectTableRows(scope, rows, filterTree && (settings.filters.size > 0 || matches !== null),
-        filterTree && ordered.some(({ key }) => key === settings.sortKey));
+      if (!inGeneral) {
+        projectTableRows(scope, rows, filterTree && (settings.filters.size > 0 || matches !== null),
+          filterTree && ordered.some(({ key }) => key === settings.sortKey));
+      }
     }
 
     tableSearch = connectSearch(searchBox, candidates, (result) => {
@@ -1695,8 +1721,17 @@ import connectColumnFilters from './agent-column-filters.js';
 
   function renderDetail(item, revealKey) {
     if (item.type === 'section') {
-      viewsNav.hidden = true;
-      viewsNav.replaceChildren();
+      const isGeneral = general.children.includes(item);
+      viewsNav.hidden = !isGeneral;
+      viewsNav.replaceChildren(...(isGeneral ? general.children.map((section) => {
+        const tab = button('view-button', title(section));
+        tab.setAttribute('aria-pressed', String(section === item));
+        tab.addEventListener('click', () => {
+          selectRecord(section);
+          viewsNav.querySelector('[aria-pressed="true"]')?.focus();
+        });
+        return tab;
+      }) : []));
       const children = sectionItems(item);
       return item.listType ? renderCollection(item.listType, children, item, revealKey) : renderList(filterCollection(children, item));
     }
@@ -1732,30 +1767,45 @@ import connectColumnFilters from './agent-column-filters.js';
     const previousTreeFilter = tableTreeFilter;
     const origin = entries.get(selected);
     const item = creation?.item ?? origin;
+    const currentGeneralSection = generalSection(origin);
+    const onGeneralTable = currentGeneralSection === item;
     if (item.type !== 'tag' || !tableTreeFilter?.matches.has(item.key)) tableTreeFilter = undefined;
     const crumbs = document.getElementById('breadcrumbs');
     const statuses = document.getElementById('record-statuses');
     const path = selectedPath(origin);
+    recordHeader.classList.toggle('agent-panel-header', Boolean(currentGeneralSection));
+    viewsNav.classList.toggle('general-views', onGeneralTable);
     crumbs.replaceChildren();
-    (path.length > 1 ? path.slice(1) : path).forEach((part, index, list) => {
-      if (index) crumbs.append(el('span', '', '/'));
-      crumbs.append(part === list.at(-1) ? el('span', '', title(part)) : link(part, selectedInDeviceCatalog));
-    });
+    if (currentGeneralSection) crumbs.append(el('span', '', 'Modbus TCP'));
+    if (!onGeneralTable) {
+      (path.length > 1 ? path.slice(1) : path).forEach((part, index, list) => {
+        if (index || currentGeneralSection) crumbs.append(el('span', '', '/'));
+        crumbs.append(part === list.at(-1) ? el('span', '', title(part)) : link(part, selectedInDeviceCatalog));
+      });
+    }
     if (creation) {
       crumbs.append(el('span', '', '/'), el('span', '', createTitle(item.type)));
       viewsNav.hidden = true;
       viewsNav.replaceChildren();
     }
-    document.getElementById('record-title').textContent = creation ? createTitle(item.type) : title(item);
+    document.getElementById('record-title').textContent = creation ? createTitle(item.type) : title(onGeneralTable ? general : item);
     document.getElementById('record-kind').textContent = creation || item.type === 'section' ? '' : metadata[item.type].label;
     statuses.replaceChildren(...(!creation && ['node', 'device'].includes(item.type) ? badges(item) : []));
+    if (currentGeneralSection) {
+      const close = button('button', 'Закрыть');
+      close.addEventListener('click', () => {
+        const previous = lastEndpointSelection;
+        selectRecord(previous?.item ?? entries.get('nodes'), previous?.inDeviceCatalog, previous?.view);
+      });
+      statuses.append(close);
+    }
     binding = new Map();
     content.replaceChildren(creation ? renderFields(item, true) : renderDetail(item, revealKey));
     if (previousTreeFilter && !tableTreeFilter) renderTree();
     content.scrollTop = 0;
     const editable = Boolean(creation) || (item.type !== 'section' && selectedView === 'fields');
     document.getElementById('editor-footer').hidden = !editable;
-    saveButton.textContent = creation ? (item.type === 'node' ? 'Создать узел' : 'Создать') : 'Сохранить';
+    saveButton.textContent = creation ? createLabels[item.type].submit ?? 'Создать' : 'Сохранить';
     if (editable) refreshEditor(item);
   }
 
@@ -1764,8 +1814,12 @@ import connectColumnFilters from './agent-column-filters.js';
     for (const [key, { field, control, error }] of binding) {
       if (control.disabled) continue;
       const value = values(item)[key];
-      if (control.validity.valid && !(field.required && !String(value ?? '').trim())) continue;
-      const message = control.validity.rangeUnderflow ? `Минимальное значение — ${control.min}`
+      const duplicateCode = key === 'code' && (recordTypes.get(item.type) ?? []).some(
+        (record) => record !== item && state(record).code === value,
+      );
+      if (!duplicateCode && control.validity.valid && !(field.required && !String(value ?? '').trim())) continue;
+      const message = duplicateCode ? 'Этот код уже используется'
+        : control.validity.rangeUnderflow ? `Минимальное значение — ${control.min}`
         : control.validity.rangeOverflow ? `Максимальное значение — ${control.max}`
         : control.validity.stepMismatch ? 'Введите целое число'
         : control.validity.patternMismatch && field.hint ? field.hint : 'Проверьте значение поля';
@@ -1805,10 +1859,10 @@ import connectColumnFilters from './agent-column-filters.js';
       pathTo(created).slice(0, -1).forEach(({ key }) => expanded.add(key));
       const retained = persistCreated(created, reserveConnections);
       persist();
-      search.clear();
+      if (!generalSection(created)) search.clear();
       renderTree();
       renderRecord(created.key);
-      const message = created.type === 'node' ? 'Узел добавлен' : 'Устройство добавлено';
+      const message = createLabels[created.type].saved;
       const createdRow = content.querySelector(`[data-record-key="${created.key}"] button`);
       const storageNote = retained ? message : `${message} до закрытия страницы`;
       const notice = el('p', `save-message create-notice ${retained ? 'success' : 'dirty'}`,
@@ -1845,6 +1899,22 @@ import connectColumnFilters from './agent-column-filters.js';
     renderRecord();
     editorStatus('Изменения отменены');
   });
+
+  generalLink.addEventListener('click', () => {
+    selectRecord(generalSection(entries.get(selected)) ?? general.children[0]);
+  });
+  const agentChoices = document.querySelectorAll('#agent-switcher [data-agent]');
+  const modbusNavigation = document.getElementById('modbus-navigation');
+  const modbusPanel = document.getElementById('modbus-panel');
+  const opcuaPanel = document.getElementById('opcua-panel');
+  for (const choice of agentChoices) {
+    choice.addEventListener('click', () => {
+      for (const option of agentChoices) option.setAttribute('aria-pressed', String(option === choice));
+      const isModbus = choice.dataset.agent === 'modbus';
+      modbusNavigation.hidden = modbusPanel.hidden = !isModbus;
+      opcuaPanel.hidden = isModbus;
+    });
+  }
 
   document.querySelectorAll('[data-icon]').forEach((node) => drawIcon(node, node.dataset.icon));
   const search = connectSearch(document.getElementById('tree-search'), searchCandidates, applySearch);

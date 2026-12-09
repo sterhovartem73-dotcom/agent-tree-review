@@ -1,4 +1,4 @@
-import schema from './agent-schema.js';
+import schema from './agent-schema.js?v=1020ede6b497d027';
 
 const agentPrototypeModel = (() => {
   let serial = 0;
@@ -84,9 +84,11 @@ const agentPrototypeModel = (() => {
     section('nodes', 'Узлы', 'folder', nodeEntries, 'node'),
     catalog('endpoint-device', 'Устройства', 'device', 'device'),
     catalog('endpoint-tag', 'Теги', 'tag', 'tag'),
-    section('schemes', 'Порядок байт', 'layers', [scheme, sequentialBytes], 'bytes'),
-    section('areas', 'Области', 'area', [area], 'area'),
     section('groups', 'Группы тегов', 'folder', [group], 'group'),
+  ]);
+  const general = section('general', 'Общие параметры', undefined, [
+    section('areas', 'Области', 'area', [area], 'area'),
+    section('schemes', 'Порядок байт', 'layers', [scheme, sequentialBytes], 'bytes'),
   ]);
 
   for (let number = 1; number <= 100; number++) {
@@ -105,6 +107,7 @@ const agentPrototypeModel = (() => {
     item.children.forEach((child) => index(child, item));
   }
   index(root);
+  index(general);
 
   const labels = {
     id: 'Идентификатор', name: 'Название', comment: 'Комментарий', description: 'Описание', active: 'Активен',
@@ -151,7 +154,7 @@ const agentPrototypeModel = (() => {
     tag: ['name', 'publishName', 'address', 'type', 'active', 'deviceId', 'id'],
     reserve: ['address', 'port', 'orderNumber', 'nodeId', 'id'],
     bytes: ['name', 'code', 'uint16', 'uint32', 'float', 'double', 'string', 'id'],
-    area: ['name', 'description', 'code', 'tags', 'id'],
+    area: ['name', 'code', 'description'],
     group: ['name', 'routingKey', 'pollPeriod', 'tagsInGroupQueries', 'id'],
     membership: ['tagName', 'tagId', 'groupQueryId', 'id'],
   };
@@ -212,9 +215,14 @@ const agentPrototypeModel = (() => {
   const createDefaults = {
     node: () => nodeData('', ''),
     device: (nodeId = '') => ({ ...deviceData('', 1), nodeId }),
+    area: () => ({ name: '', description: '', code: null }),
+    bytes: () => ({
+      name: '', comment: '', code: null, uint16: '0_1', uint32: '0_1_2_3',
+      float: '0_1_2_3', double: '0_1_2_3_4_5_6_7', string: '0_1',
+    }),
   };
 
-  return { root, entries, parents, metadata, fields, schema, relationships, listColumns, nodeStatusColumns, createDefaults };
+  return { root, general, entries, parents, metadata, fields, schema, relationships, listColumns, nodeStatusColumns, createDefaults };
 })();
 
 export default agentPrototypeModel;
