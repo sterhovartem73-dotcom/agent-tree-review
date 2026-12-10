@@ -61,7 +61,26 @@ button, h1, h2, p { margin: 0; }
 .workspace { display: grid; grid-template-columns: minmax(300px, 25%) minmax(0, 1fr); height: 100dvh; }
 .navigator { overflow: auto; overscroll-behavior: contain; background: var(--bg-surface); border-right: 1px solid var(--border); padding: .75rem .65rem .85rem .48rem; }
 .agent-switcher { margin: 0 .1rem .75rem .28rem; border: 1px solid var(--border-input); border-radius: 6px; overflow: hidden; }
-.agent-switcher > p { padding: .35rem .7rem; font-size: .85rem; font-weight: 650; }
+.agent-switcher-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .22rem .5rem .22rem .7rem;
+  font-size: .85rem;
+  font-weight: 650;
+}
+.agent-add.button {
+  min-height: 24px;
+  gap: .3rem;
+  padding: .1rem .4rem;
+  border-radius: 4px;
+  color: var(--text-muted);
+  background: transparent;
+  font-size: .8rem;
+  font-weight: 500;
+  opacity: .8;
+}
 .agent-choice {
   display: grid;
   width: 100%;
@@ -77,25 +96,12 @@ button, h1, h2, p { margin: 0; }
 }
 .agent-choice strong { font-size: .875rem; }
 .agent-choice code { grid-area: 2 / 1; color: var(--text-muted); font: .78rem/1.35 Consolas, monospace; overflow-wrap: anywhere; }
-.agent-choice:hover, .general-link:hover { background: var(--bg-hover); }
-.agent-choice:focus-visible, .general-link:focus-visible { outline-offset: -2px; }
-.agent-choice[aria-pressed="true"], .general-link[aria-current="page"] { color: var(--text-heading); background: var(--accent-dim); }
+.agent-choice:hover { background: var(--bg-hover); }
+.agent-choice:focus-visible { outline-offset: -2px; }
+.agent-choice[aria-pressed="true"] { color: var(--text-heading); background: var(--accent-dim); }
 .agent-choice[aria-pressed="true"] code { color: var(--accent-fg); }
 .agent-check { display: none; grid-area: 1 / 2 / span 2; align-self: center; color: var(--accent-fg); }
 .agent-choice[aria-pressed="true"] .agent-check { display: block; }
-.general-link {
-  display: block;
-  width: calc(100% - .38rem);
-  margin: 0 .1rem .25rem .28rem;
-  padding: .43rem .7rem;
-  border: 0;
-  border-radius: 5px;
-  color: var(--text-primary);
-  background: transparent;
-  text-align: left;
-  font-size: .9rem;
-  font-weight: 650;
-}
 .nav-search { position: sticky; z-index: 3; top: 0; padding: 0 .1rem .55rem .28rem; background: var(--bg-surface); }
 .search-box { display: flex; min-width: 0; align-items: center; gap: .32rem; padding: 0 .34rem 0 .53rem; background: var(--bg-input); border: 1px solid var(--border-input); border-radius: 5px; color: var(--text-muted); }
 .search-box:focus-within { outline: 2px solid var(--accent-alt); outline-offset: 1px; }
@@ -121,6 +127,8 @@ button, h1, h2, p { margin: 0; }
 .tree-row:hover { background: var(--bg-hover); }
 .tree-row.selected { background: var(--accent-dim); box-shadow: inset 2px 0 0 var(--accent); }
 .tree-root > .tree-row { min-height: 34px; margin-bottom: .25rem; }
+.tree-root + .tree-root { margin-top: .55rem; }
+.tree-root > .tree-row.expandable { cursor: pointer; }
 .tree-root > .tree-row .tree-label { color: var(--text-heading); font-size: 1rem; font-weight: 700; }
 .tree-root > .tree-row > .tree-item [data-icon], .selected .tree-item [data-icon] { color: var(--accent-fg); }
 .tree-disclosure { flex: 0 0 21px; border: 0; border-radius: 4px; background: transparent; padding: 0; color: var(--text-muted); display: grid; place-items: center; }
@@ -181,7 +189,6 @@ button.tree-disclosure:hover { color: var(--text-primary); background: var(--bg-
 .view-button { display: inline-flex; align-items: center; gap: .35rem; padding: .4rem .65rem; color: var(--text-muted); background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 4px 4px 0 0; font-size: .85rem; font-weight: 600; }
 .view-button:hover { color: var(--text-primary); background: var(--bg-hover); }
 .view-button[aria-pressed="true"] { color: var(--accent-fg); background: var(--accent-dim); border-color: var(--accent); }
-.general-views .view-button[aria-pressed="true"] { color: var(--text-heading); background: transparent; }
 .view-count { padding: .04rem .3rem; border-radius: 4px; background: var(--bg-input); color: var(--text-primary); font-size: .74rem; }
 
 .editor { display: flex; flex: 1; flex-direction: column; min-height: 0; }

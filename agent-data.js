@@ -1,4 +1,4 @@
-import schema from './agent-schema.js?v=172744663c8a407f';
+import schema from './agent-schema.js?v=a10a78de79f622f8';
 
 const agentPrototypeModel = (() => {
   let serial = 0;
@@ -86,7 +86,7 @@ const agentPrototypeModel = (() => {
     catalog('endpoint-tag', 'Теги', 'tag', 'tag'),
     section('groups', 'Группы тегов', 'folder', [group], 'group'),
   ]);
-  const general = section('general', 'Общие параметры', undefined, [
+  const general = section('general', 'Общие настройки', undefined, [
     section('areas', 'Области', 'area', [area], 'area'),
     section('schemes', 'Порядок байт', 'layers', [scheme, sequentialBytes], 'bytes'),
   ]);

@@ -1,6 +1,6 @@
 const storagePrefix = 'agent-column-layout-v1:';
 const pageSizes = [5, 10, 25, 50, 100];
-export const recordGridKinds = new Set(['node', 'device', 'tag']);
+export const recordGridKinds = new Set(['node', 'device', 'tag', 'area', 'bytes']);
 export const recordGridPageSizes = [20, 50, 100];
 
 function pageSizesFor(kind) {

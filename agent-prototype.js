@@ -1,19 +1,19 @@
-import agentPrototypeModel from './agent-data.js?v=172744663c8a407f';
-import connectSearch from './agent-search.js?v=172744663c8a407f';
-import connectColumnDisplay, { recordGridKinds, recordGridPageSizes } from './agent-columns.js?v=172744663c8a407f';
-import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
+import agentPrototypeModel from './agent-data.js?v=a10a78de79f622f8';
+import connectSearch from './agent-search.js?v=a10a78de79f622f8';
+import connectColumnDisplay, { recordGridKinds, recordGridPageSizes } from './agent-columns.js?v=a10a78de79f622f8';
+import connectColumnFilters from './agent-column-filters.js?v=a10a78de79f622f8';
 
 (() => {
   const { root, general, entries, parents, metadata, fields, schema, relationships, listColumns, nodeStatusColumns, createDefaults } = agentPrototypeModel;
+  const treeRoots = [general, root];
   const records = [...entries.values()].filter((item) => item.data);
   const byId = new Map(records.map((item) => [item.data.id, item]));
   const recordTypes = Map.groupBy(records, (item) => item.type);
   const relationIndexes = new Map();
   const catalogs = root.children.filter((item) => item.catalog);
   const deviceCatalog = entries.get('endpoint-device');
+  const tagCatalog = entries.get('endpoint-tag');
   const tree = document.getElementById('tree');
-  const generalLink = document.getElementById('general-link');
-  const recordHeader = document.querySelector('#modbus-panel .record-header');
   const treeFilterStatus = document.getElementById('tree-table-filter-status');
   const content = document.getElementById('editor-content');
   const viewsNav = document.getElementById('record-views');
@@ -61,6 +61,7 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
 
   const restored = restore();
   const expanded = new Set(Array.isArray(restored.expanded) ? restored.expanded : initialOpen);
+  if (restored.generalOpen ?? true) expanded.add(general.key);
   restoreCreated();
   let saved = new Map();
   for (const [key, record] of Object.entries(restored.saved ?? {})) {
@@ -77,11 +78,12 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
   const drafts = new Map();
   const pendingCreations = new Map();
   let creation;
-  let selected = entries.get(restored.selected)?.key ?? general.children[0].key;
-  let selectedInDeviceCatalog = Boolean(restored.selectedInDeviceCatalog) && isDeviceBranchItem(entries.get(selected));
-  if (selected === deviceCatalog.key) expanded.add(deviceCatalog.key);
+  const restoredSelection = entries.get(restored.selected);
+  let selected = restoredSelection && !treeRoots.includes(restoredSelection) ? restoredSelection.key : 'nodes';
+  const restoredCatalog = catalogs.find(({ key }) => key === restored.selectedCatalog)
+    ?? (restored.selectedInDeviceCatalog ? deviceCatalog : undefined);
+  let selectedCatalog = containsItem(restoredCatalog, entries.get(selected)) ? restoredCatalog : undefined;
   let selectedView;
-  let lastEndpointSelection;
   let binding = new Map();
   let searchMatches = null;
   const searchAncestors = new Set();
@@ -108,7 +110,8 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
   function persist(recordsToSave = saved) {
     try {
       localStorage.setItem(storageKey, JSON.stringify({
-        schemaVersion: 2, expanded: [...expanded], selected, selectedInDeviceCatalog, saved: Object.fromEntries(recordsToSave),
+        schemaVersion: 2, expanded: [...expanded], selected, selectedCatalog: selectedCatalog?.key, saved: Object.fromEntries(recordsToSave),
+        generalOpen: expanded.has(general.key),
         treeTagPageSizes: Object.fromEntries(treeTagPageSizes),
       }));
       return true;
@@ -316,27 +319,28 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
     return path;
   }
 
-  function isDeviceBranchItem(item) {
-    return item.type === 'device' || item.type === 'tag';
+  function containsItem(catalog, item) {
+    return catalog && (item.type === catalog.listType || catalog === deviceCatalog && item.type === 'tag');
   }
 
-  function treeKey(item, inDeviceCatalog) {
-    return inDeviceCatalog ? `${deviceCatalog.key}--${item.key}` : item.key;
+  function treeKey(item, catalog) {
+    return containsItem(catalog, item) ? `${catalog.key}--${item.key}` : item.key;
   }
 
-  function deviceCatalogPath(item) {
-    return item.type === 'tag' ? [root, deviceCatalog, parentOf(item), item] : [root, deviceCatalog, item];
+  function catalogPath(item, catalog) {
+    return catalog === deviceCatalog && item.type === 'tag'
+      ? [root, catalog, parentOf(item), item] : [root, catalog, item];
   }
 
   function selectedPath(item) {
-    return selectedInDeviceCatalog ? deviceCatalogPath(item) : pathTo(item);
+    return containsItem(selectedCatalog, item) ? catalogPath(item, selectedCatalog) : pathTo(item);
   }
 
-  function expandSelectedPath(item) {
+  function expandSelectedPath(item, expandBranch = true) {
     const branch = selectedPath(item).slice(0, -1);
-    if (item === deviceCatalog || (item.type === 'device' && childrenOf(item).length)) branch.push(item);
+    if (expandBranch && (item.catalog || item.type === 'device' && childrenOf(item).length)) branch.push(item);
     for (const part of branch) {
-      const key = treeKey(part, selectedInDeviceCatalog && isDeviceBranchItem(part));
+      const key = treeKey(part, selectedCatalog);
       expanded.add(key);
       searchDisclosures.delete(key);
       treePages.delete(key);
@@ -346,26 +350,18 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
     }
   }
 
-  function selectRecord(item, inDeviceCatalog = false, view) {
-    if (generalSection(item) && !generalSection(entries.get(selected))) {
-      lastEndpointSelection = { item: entries.get(selected), inDeviceCatalog: selectedInDeviceCatalog, view: selectedView };
-    }
+  function selectRecord(item, catalog, expandBranch = true) {
     creation = undefined;
     selected = item.key;
-    selectedInDeviceCatalog = inDeviceCatalog && isDeviceBranchItem(item);
-    selectedView = view;
-    expandSelectedPath(item);
+    selectedCatalog = containsItem(catalog, item) ? catalog : undefined;
+    selectedView = undefined;
+    expandSelectedPath(item, expandBranch);
     persist();
     renderTree();
     renderRecord();
     if (document.activeElement?.tagName === 'BODY') {
-      const current = generalSection(item) ? generalLink : tree.querySelector('[aria-current="true"]');
-      current?.focus({ preventScroll: true });
+      tree.querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
     }
-  }
-
-  function generalSection(item) {
-    return general.children.find((section) => section === item || section.key === parents.get(item.key));
   }
 
   function deviceAddressConflict(items, changes) {
@@ -606,7 +602,7 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
       candidates.push([item.key, values.filter((value) => value != null && value !== '').map(String)]);
       childrenOf(item).forEach(collect);
     }
-    collect(root);
+    treeRoots.forEach(collect);
     return candidates;
   }
 
@@ -626,10 +622,7 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
     }
     renderTree();
     if (refreshTable) refreshTable(true);
-    else if (!creation && !['fields', 'json'].includes(selectedView)) {
-      if (selected === root.key) tableState('sections').page = 1;
-      renderRecord();
-    }
+    else if (!creation && !['fields', 'json'].includes(selectedView)) renderRecord();
   }
 
   function matchesBranch(item) {
@@ -648,32 +641,34 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
     const previous = tableTreeFilter;
     let projection;
     if (filtering || sorting) {
-      const sameScope = previous?.scope === scope && previous.inDeviceCatalog === selectedInDeviceCatalog;
+      const catalog = scope.catalog ? scope : selectedCatalog;
+      const sameScope = previous?.scope === scope && previous.catalog === catalog;
       const order = sorting ? new Map(rows.map(({ key }, index) => [key, index])) : null;
       const matches = new Set(rows.map(({ key }) => key));
       if (sameScope && filtering === previous.filtering && sorting === Boolean(previous.order)
         && matches.size === previous.matches.size && rows.every(({ key }, index) => sorting
           ? previous.order.get(key) === index : previous.matches.has(key))) return;
-      const paths = new Set(scope !== root ? root.children.map(({ key }) => key) : []);
+      const scopeRoot = pathTo(scope)[0];
+      const paths = new Set(scope !== scopeRoot ? scopeRoot.children.map(({ key }) => key) : []);
       const ancestors = new Set();
       const tagDevices = new Set();
-      const reveal = (path, inDeviceCatalog = false) => {
+      const reveal = (path, branchCatalog) => {
         path.forEach((item, index) => {
           paths.add(item.key);
-          if (index < path.length - 1) ancestors.add(treeKey(item, inDeviceCatalog && isDeviceBranchItem(item)));
+          if (index < path.length - 1) ancestors.add(treeKey(item, branchCatalog));
         });
       };
       if (filtering) {
-        reveal(selectedPath(scope), selectedInDeviceCatalog);
+        reveal(selectedPath(scope), selectedCatalog);
         for (const item of rows) {
           const path = pathTo(item);
           reveal(path);
           if (item.type === 'tag') tagDevices.add(path.at(-2).key);
-          if ((scope === deviceCatalog || selectedInDeviceCatalog) && isDeviceBranchItem(item)) reveal(deviceCatalogPath(item), true);
+          if (containsItem(catalog, item)) reveal(catalogPath(item, catalog), catalog);
         }
       }
       projection = {
-        scope, matches, paths, ancestors, order, filtering, inDeviceCatalog: selectedInDeviceCatalog,
+        scope, scopeRoot, matches, paths, ancestors, order, filtering, catalog,
         tagDeviceCount: tagDevices.size, pages: new Map(),
         disclosures: sameScope && previous.filtering === filtering ? previous.disclosures : new Map(),
       };
@@ -682,39 +677,41 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
     if (previous !== projection) renderTree();
   }
 
-  function visibleInTableTree(item, inDeviceCatalog, projection) {
+  function visibleInTableTree(item, catalog, projection) {
     return !projection?.filtering || projection.paths.has(item.key)
-      || (inDeviceCatalog && projection.matches.has(deviceCatalog.key))
+      || (catalog && projection.matches.has(catalog.key))
       || pathTo(item).some(({ key }) => projection.matches.has(key));
   }
 
-  function treeEntry(item, inDeviceCatalog = false, projection) {
-    const branchKey = treeKey(item, inDeviceCatalog);
-    const catalogBranch = inDeviceCatalog || item === deviceCatalog;
-    const allChildren = item === deviceCatalog ? sectionItems(item) : childrenOf(item);
-    const children = allChildren.filter((child) => (catalogBranch && searchMatches?.has(deviceCatalog.key) || visibleInSearch(child))
+  function treeEntry(item, catalog, projection) {
+    const branchKey = treeKey(item, catalog);
+    const isRoot = treeRoots.includes(item);
+    const catalogBranch = item.catalog ? item : catalog;
+    const allChildren = sectionItems(item);
+    const children = allChildren.filter((child) => (catalogBranch && searchMatches?.has(catalogBranch.key) || visibleInSearch(child))
       && visibleInTableTree(child, catalogBranch, projection));
     if (projection?.order && children.some(({ key }) => projection.order.has(key))) {
       const rank = ({ key }) => projection.order.get(key) ?? projection.order.size;
       children.sort((a, b) => rank(a) - rank(b));
     }
-    const selectedHere = item.key === selected && inDeviceCatalog === selectedInDeviceCatalog;
-    const li = el('li', item.key === 'all' ? 'tree-root' : item.type === 'section' ? 'tree-section' : '');
+    const selectedHere = item.key === selected && catalog === selectedCatalog;
+    const li = el('li', isRoot ? 'tree-root' : item.type === 'section' ? 'tree-section' : '');
     const row = el('div', selectedHere ? 'tree-row selected' : 'tree-row');
     const disclosure = children.length ? button('tree-disclosure', '') : el('span', 'tree-disclosure');
-    const choice = button('tree-item', '');
+    const choice = isRoot ? el('span', 'tree-item') : button('tree-item', '');
     const label = title(item);
-    const choose = () => selectRecord(item, inDeviceCatalog);
+    let toggleFromRow;
+    const choose = () => {
+      if (toggleFromRow) toggleFromRow();
+      else if (!isRoot && !selectedHere) selectRecord(item, catalog);
+    };
     let countBadge;
-    choice.append(icon(item.icon ?? metadata[item.type].icon), el('span', 'tree-label', label));
+    const itemIcon = item.icon ?? metadata[item.type].icon;
+    if (itemIcon) choice.append(icon(itemIcon));
+    choice.append(el('span', 'tree-label', label));
     if (selectedHere) choice.setAttribute('aria-current', 'true');
-    if (item.type === 'section' && item.key !== 'all') {
-      let count = children.length;
-      if (item.catalog && item !== deviceCatalog) {
-        const catalogItems = filterCollection(sectionItems(item), item);
-        count = !projection?.filtering || projection.matches.has(item.key) ? catalogItems.length
-          : catalogItems.filter((child) => visibleInTableTree(child, false, projection)).length;
-      }
+    if (item.type === 'section' && !isRoot) {
+      const count = children.length;
       choice.setAttribute('aria-label', `${label} ${count}`);
       countBadge = el('span', 'tree-count tree-section-count', count);
       countBadge.setAttribute('aria-hidden', 'true');
@@ -740,7 +737,8 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
       dot.setAttribute('aria-label', dot.title);
       choice.append(dot);
     }
-    choice.addEventListener('click', choose);
+    if (!isRoot || children.length) choice.addEventListener('click', choose);
+    if (children.length) row.classList.add('expandable');
     row.append(disclosure, choice);
     if (Object.hasOwn(treeSettings, item.key)) {
       const config = treeSettings[item.key];
@@ -760,6 +758,7 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
       list.id = `branch-${branchKey}`;
       disclosure.append(icon('chevron'));
       disclosure.setAttribute('aria-controls', list.id);
+      if (!isRoot) choice.setAttribute('aria-controls', list.id);
       const canAutoExpand = item.type !== 'device'
         || Math.max(searchDeviceCount, projection?.tagDeviceCount ?? 0) <= autoExpandedTagBranches;
       const isExpanded = () => projection?.disclosures.get(branchKey)
@@ -769,6 +768,7 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
       const applyExpanded = () => {
         const open = isExpanded();
         disclosure.setAttribute('aria-expanded', String(open));
+        if (!isRoot) choice.setAttribute('aria-expanded', String(open));
         disclosure.setAttribute('aria-label', `${open ? 'Свернуть' : 'Раскрыть'} ${label}`);
         list.hidden = !open;
         if (!open) {
@@ -778,7 +778,7 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
           return;
         }
         const draw = (page) => list.replaceChildren(...page.map((child) => treeEntry(child, catalogBranch, projection)));
-        const isTagBranch = item.type === 'device';
+        const isTagBranch = item.type === 'device' || item === tagCatalog;
         const minimumPageSize = isTagBranch ? recordGridPageSizes[0] : treePageSize;
         if (children.length <= minimumPageSize) {
           draw(children);
@@ -804,16 +804,26 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
         }
         pager.setRows(children);
       };
-      disclosure.addEventListener('click', () => {
-        if (projection?.filtering) projection.disclosures.set(branchKey, !isExpanded());
-        else if (searchMatches) searchDisclosures.set(branchKey, !isExpanded());
-        else {
-          if (expanded.has(branchKey)) expanded.delete(branchKey);
-          else expanded.add(branchKey);
-          persist();
-        }
+      const storeExpansion = (open) => {
+        if (searchMatches) searchDisclosures.set(branchKey, open);
+        else if (open) expanded.add(branchKey);
+        else expanded.delete(branchKey);
+      };
+      const toggleDisclosure = () => {
+        const open = !isExpanded();
+        if (projection?.filtering) projection.disclosures.set(branchKey, open);
+        else storeExpansion(open);
+        if (!projection?.filtering && !searchMatches) persist();
         applyExpanded();
-      });
+      };
+      disclosure.addEventListener('click', toggleDisclosure);
+      toggleFromRow = () => {
+        if (isRoot || selectedHere) toggleDisclosure();
+        else {
+          storeExpansion(!isExpanded());
+          selectRecord(item, catalog, false);
+        }
+      };
       li.append(list);
       applyExpanded();
     }
@@ -821,19 +831,18 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
   }
 
   function renderTree() {
-    if (generalSection(entries.get(selected))) generalLink.setAttribute('aria-current', 'page');
-    else generalLink.removeAttribute('aria-current');
     const projection = tableTreeFilter;
     treeFilterStatus.hidden = !projection;
     treeFilterStatus.textContent = projection?.filtering
       ? `По фильтрам таблицы · ${projection.matches.size}${projection.order ? ' · с сортировкой' : ''}`
       : projection?.order ? 'По сортировке таблицы' : '';
-    tree.replaceChildren(treeEntry(root, false, projection));
+    tree.replaceChildren(...treeRoots.map((branch) => treeEntry(branch, undefined,
+      projection?.scopeRoot === branch ? projection : undefined)));
   }
 
-  function link(item, inDeviceCatalog = false) {
+  function link(item, catalog) {
     const node = button('link-button', title(item));
-    node.addEventListener('click', () => selectRecord(item, inDeviceCatalog));
+    node.addEventListener('click', () => selectRecord(item, catalog));
     return node;
   }
 
@@ -1062,76 +1071,6 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
     for (const field of columns) row.insertCell().append(filters.control(field));
   }
 
-  function plainCollection(kind, caption, columns, items, readValue, onSelect, onApply) {
-    const defaults = columns.map(({ key }) => key);
-    const { columns: ordered, pageSize, filterTree } = columnDisplay.layout(kind, columns, defaults);
-    const settings = tableState(kind);
-    const filters = bindColumnFilters(columns, settings, items, (item, { key }) => readValue(item, key), () => {
-      settings.page = 1;
-      renderRows();
-    });
-    tableColumnFilters = filters;
-    const pane = el('div', 'collection');
-    const toolbar = el('div', 'table-toolbar');
-    const count = el('span', 'table-caption');
-    toolbar.append(count, columnSettingsButton({
-      kind, caption, columns, defaults,
-      renderPreview: (visible) => tablePreview(visible, filters.applyTo(items),
-        (cell, item, { key }) => cell.append(String(readValue(item, key)))),
-      onApply: (newPageSize) => {
-        if (newPageSize !== pageSize) settings.page = 1;
-        onApply();
-      },
-    }));
-    pane.append(toolbar, filters.bar);
-    const list = table(ordered.map(({ label }) => [label]), 'list-table collection-table');
-    addFilterRow(list, ordered, filters);
-    const body = list.createTBody();
-    const pager = tablePager(pageSize, settings, (page) => {
-      body.replaceChildren();
-      for (const item of page) {
-        const row = body.insertRow();
-        row.addEventListener('click', (event) => {
-          if (!event.target.closest('button')) onSelect(item);
-        });
-        ordered.forEach(({ key }, index) => {
-          const cell = row.insertCell();
-          const value = String(readValue(item, key));
-          if (index === 0) {
-            const entry = button('link-button', '');
-            entry.setAttribute('aria-label', `Открыть ${title(item)}`);
-            entry.append(value);
-            entry.addEventListener('click', () => onSelect(item));
-            cell.append(entry);
-          } else cell.append(value);
-        });
-      }
-    });
-    const scroll = el('div', 'collection-scroll');
-    scroll.append(list);
-    const empty = el('p', 'empty', items.length ? 'В этой таблице совпадений нет.' : 'В этом разделе пока пусто.');
-    pane.append(pager.element, scroll, empty);
-
-    function renderRows() {
-      const rows = filters.applyTo(items);
-      count.textContent = rows.length === items.length ? String(items.length) : `${rows.length} из ${items.length}`;
-      pager.setRows(rows);
-      empty.hidden = Boolean(rows.length);
-      projectTableRows(entries.get(selected), rows, filterTree && settings.filters.size > 0);
-    }
-    renderRows();
-    return pane;
-  }
-
-  function renderList(children) {
-    const columns = [{ key: 'name', label: 'Имя' }, { key: 'type', label: 'Тип' }, { key: 'count', label: 'Записей', type: 'integer' }];
-    return plainCollection('sections', title(root), columns, children, (child, key) => {
-      if (key === 'name') return title(child);
-      if (key === 'type') return metadata[child.type].label;
-      return sectionItems(child).length;
-    }, selectRecord, refreshColumnLayout);
-  }
-
   function values(item) { return drafts.get(item.key) ?? state(item); }
 
   function fieldValue(item, field, data = state(item)) {
@@ -1188,24 +1127,24 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
     return area;
   }
 
-  function collectionRow(body, item, ordered, showReferenceNames, inDeviceCatalog) {
+  function collectionRow(body, item, ordered, showReferenceNames, catalog) {
     const row = body.insertRow();
     row.dataset.recordKey = item.key;
     row.addEventListener('click', (event) => {
-      if (!event.target.closest('button, details')) selectRecord(item, inDeviceCatalog);
+      if (!event.target.closest('button, details')) selectRecord(item, catalog);
     });
     const linkColumn = ordered.findIndex((field) => field.type !== 'endpoint-list');
     ordered.forEach((field, index) => {
       const cell = row.insertCell();
       let destination = cell;
       if (index === linkColumn) {
-        const entry = link(item, inDeviceCatalog);
+        const entry = link(item, catalog);
         entry.textContent = '';
         entry.setAttribute('aria-label', `Открыть ${title(item)}`);
         cell.append(entry);
         destination = entry;
       } else if (linkColumn === -1) {
-        cell.append(link(item, inDeviceCatalog), ' ');
+        cell.append(link(item, catalog), ' ');
       }
       fillCollectionCell(destination, item, field, showReferenceNames);
     });
@@ -1269,8 +1208,8 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
   function renderCollection(kind, items, owner, revealKey) {
     const settings = tableState(currentTableKey());
     const scope = owner ?? entries.get(selected);
-    const inGeneral = Boolean(generalSection(scope));
-    const inDeviceCatalog = scope === deviceCatalog || (selectedInDeviceCatalog && kind === 'tag');
+    const allowTreeSync = !['area', 'bytes'].includes(scope.type);
+    const catalog = scope.catalog ? scope : kind === 'tag' ? selectedCatalog : undefined;
     const isGrid = recordGridKinds.has(kind);
     let columns = fields[kind];
     if (kind === 'node') {
@@ -1299,7 +1238,7 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
     toolbar.append(caption);
     const actions = el('div', 'table-actions');
     actions.append(columnSettingsButton({
-      kind, caption: schema[kind].viewModel, columns, defaults, allowTreeSync: !inGeneral,
+      kind, caption: schema[kind].viewModel, columns, defaults, allowTreeSync,
       renderPreview: (visible) => tablePreview(visible, sortedRows(visible),
         (cell, item, field) => fillCollectionCell(cell, item, field, scope.catalog), true),
       onApply: (newPageSize) => {
@@ -1343,7 +1282,7 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
     const scroll = el('div', 'collection-scroll');
     const draw = (page) => {
       body.replaceChildren();
-      page.forEach((item) => collectionRow(body, item, ordered, scope.catalog, inDeviceCatalog));
+      page.forEach((item) => collectionRow(body, item, ordered, scope.catalog, catalog));
       if (isGrid) scroll.scrollTop = 0;
     };
     scroll.append(list);
@@ -1382,8 +1321,8 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
     let matches = null;
     let appliedQuery = settings.query ?? '';
     const filteredItems = () => {
-      const filterScope = inDeviceCatalog && searchMatches?.has(deviceCatalog.key) ? deviceCatalog : scope;
-      return filters.applyTo(inGeneral ? items : filterCollection(items, filterScope));
+      const filterScope = catalog && searchMatches?.has(catalog.key) ? catalog : scope;
+      return filters.applyTo(filterCollection(items, filterScope));
     };
     const candidates = () => filteredItems().map((item) => [item.key, columns.flatMap((field) => {
       const value = fieldValue(item, field);
@@ -1421,7 +1360,7 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
       caption.textContent = `${count} · ${schema[kind].viewModel}`;
       pager.setRows(rows);
       emptyNotice.hidden = Boolean(rows.length);
-      if (!inGeneral) {
+      if (allowTreeSync) {
         projectTableRows(scope, rows, filterTree && (settings.filters.size > 0 || matches !== null),
           filterTree && ordered.some(({ key }) => key === settings.sortKey));
       }
@@ -1769,19 +1708,9 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
 
   function renderDetail(item, revealKey) {
     if (item.type === 'section') {
-      const isGeneral = general.children.includes(item);
-      viewsNav.hidden = !isGeneral;
-      viewsNav.replaceChildren(...(isGeneral ? general.children.map((section) => {
-        const tab = button('view-button', title(section));
-        tab.setAttribute('aria-pressed', String(section === item));
-        tab.addEventListener('click', () => {
-          selectRecord(section);
-          viewsNav.querySelector('[aria-pressed="true"]')?.focus();
-        });
-        return tab;
-      }) : []));
-      const children = sectionItems(item);
-      return item.listType ? renderCollection(item.listType, children, item, revealKey) : renderList(filterCollection(children, item));
+      viewsNav.hidden = true;
+      viewsNav.replaceChildren();
+      return renderCollection(item.listType, sectionItems(item), item, revealKey);
     }
     const views = recordViews(item);
     const view = views.find(({ key }) => key === selectedView) ?? views[0];
@@ -1815,38 +1744,25 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
     const previousTreeFilter = tableTreeFilter;
     const origin = entries.get(selected);
     const item = creation?.item ?? origin;
-    const currentGeneralSection = generalSection(origin);
-    const onGeneralTable = currentGeneralSection === item;
     if (item.type !== 'tag' || !tableTreeFilter?.matches.has(item.key)) tableTreeFilter = undefined;
     const crumbs = document.getElementById('breadcrumbs');
     const statuses = document.getElementById('record-statuses');
     const path = selectedPath(origin);
-    recordHeader.classList.toggle('agent-panel-header', Boolean(currentGeneralSection));
-    viewsNav.classList.toggle('general-views', onGeneralTable);
     crumbs.replaceChildren();
-    if (currentGeneralSection) crumbs.append(el('span', '', 'Modbus TCP'));
-    if (!onGeneralTable) {
-      (path.length > 1 ? path.slice(1) : path).forEach((part, index, list) => {
-        if (index || currentGeneralSection) crumbs.append(el('span', '', '/'));
-        crumbs.append(part === list.at(-1) ? el('span', '', title(part)) : link(part, selectedInDeviceCatalog));
-      });
-    }
+    const breadcrumbPath = path[0] === root && path.length > 1 ? path.slice(1) : path;
+    breadcrumbPath.forEach((part, index) => {
+      if (index) crumbs.append(el('span', '', '/'));
+      const crumb = part === general || part === origin ? el('span', '', title(part)) : link(part, selectedCatalog);
+      crumbs.append(crumb);
+    });
     if (creation) {
       crumbs.append(el('span', '', '/'), el('span', '', createTitle(item.type)));
       viewsNav.hidden = true;
       viewsNav.replaceChildren();
     }
-    document.getElementById('record-title').textContent = creation ? createTitle(item.type) : title(onGeneralTable ? general : item);
+    document.getElementById('record-title').textContent = creation ? createTitle(item.type) : title(item);
     document.getElementById('record-kind').textContent = creation || item.type === 'section' ? '' : metadata[item.type].label;
     statuses.replaceChildren(...(!creation && ['node', 'device'].includes(item.type) ? badges(item) : []));
-    if (currentGeneralSection) {
-      const close = button('button', 'Закрыть');
-      close.addEventListener('click', () => {
-        const previous = lastEndpointSelection;
-        selectRecord(previous?.item ?? entries.get('nodes'), previous?.inDeviceCatalog, previous?.view);
-      });
-      statuses.append(close);
-    }
     binding = new Map();
     content.replaceChildren(creation ? renderFields(item, true) : renderDetail(item, revealKey));
     if (previousTreeFilter && !tableTreeFilter) renderTree();
@@ -1907,7 +1823,7 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
       pathTo(created).slice(0, -1).forEach(({ key }) => expanded.add(key));
       const retained = persistCreated(created, reserveConnections);
       persist();
-      if (!generalSection(created)) search.clear();
+      search.clear();
       renderTree();
       renderRecord(created.key);
       const message = createLabels[created.type].saved;
@@ -1948,9 +1864,6 @@ import connectColumnFilters from './agent-column-filters.js?v=172744663c8a407f';
     editorStatus('Изменения отменены');
   });
 
-  generalLink.addEventListener('click', () => {
-    selectRecord(generalSection(entries.get(selected)) ?? general.children[0]);
-  });
   const agentChoices = document.querySelectorAll('#agent-switcher [data-agent]');
   const modbusNavigation = document.getElementById('modbus-navigation');
   const modbusPanel = document.getElementById('modbus-panel');
