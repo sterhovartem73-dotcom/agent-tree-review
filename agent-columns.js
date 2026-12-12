@@ -1,13 +1,7 @@
 const storagePrefix = 'agent-column-layout-v1:';
-const pageSizes = [5, 10, 25, 50, 100];
 export const recordGridKinds = new Set(['node', 'device', 'tag', 'area', 'bytes']);
-export const recordGridPageSizes = [20, 50, 100];
 
-function pageSizesFor(kind) {
-  return recordGridKinds.has(kind) ? recordGridPageSizes : pageSizes;
-}
-
-export default function connectColumnDisplay(dialog, el, button) {
+export default function connectColumnDisplay(dialog, el, button, getPageSizes) {
   const form = dialog.querySelector('form');
   const list = document.getElementById('column-display-list');
   const status = document.getElementById('column-display-status');
@@ -44,11 +38,11 @@ export default function connectColumnDisplay(dialog, el, button) {
     const visible = priorVisible.length ? [...priorVisible, ...base.filter((key) => !known.has(key))] : base;
     // Older layouts outside tag tables saved false even when only the columns changed.
     const savedTreeSync = saved?.treeSyncEnabled ?? (kind === 'tag' ? saved?.filterTree : undefined);
-    const sizes = pageSizesFor(kind);
+    const sizes = getPageSizes();
     return {
       order: [...new Set([...order, ...keys])],
       visible: new Set(visible.length ? visible : keys.slice(0, 1)),
-      pageSize: sizes.includes(saved?.pageSize) ? saved.pageSize : recordGridKinds.has(kind) ? recordGridPageSizes[0] : 25,
+      pageSize: sizes.includes(saved?.pageSize) ? saved.pageSize : sizes[0],
       filterTree: savedTreeSync !== false,
     };
   }
@@ -72,7 +66,7 @@ export default function connectColumnDisplay(dialog, el, button) {
   }
 
   function setPageSize(kind, columns, defaults, size) {
-    if (!pageSizesFor(kind).includes(size)) return;
+    if (!getPageSizes().includes(size)) return;
     const draft = preferences(kind, columns, defaults);
     draft.pageSize = size;
     savePreferences(kind, draft);
@@ -218,7 +212,7 @@ export default function connectColumnDisplay(dialog, el, button) {
     context.textContent = caption;
     treeFilter.closest('label').hidden = !allowTreeSync;
     editing = { kind, columns, defaults, renderPreview, onApply, draft: preferences(kind, columns, defaults) };
-    pageSize.replaceChildren(...pageSizesFor(kind).map((size) => new Option(String(size), String(size))));
+    pageSize.replaceChildren(...getPageSizes().map((size) => new Option(String(size), String(size))));
     list.scrollTop = 0;
     preview.replaceChildren();
     render();

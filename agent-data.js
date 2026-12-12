@@ -1,4 +1,4 @@
-import schema from './agent-schema.js?v=a10a78de79f622f8';
+import schema from './agent-schema.js?v=e6bf1e61f14d8a7f';
 
 const agentPrototypeModel = (() => {
   let serial = 0;
@@ -89,6 +89,7 @@ const agentPrototypeModel = (() => {
   const general = section('general', 'Общие настройки', undefined, [
     section('areas', 'Области', 'area', [area], 'area'),
     section('schemes', 'Порядок байт', 'layers', [scheme, sequentialBytes], 'bytes'),
+    section('page-sizes', 'Строк на странице', 'settings', []),
   ]);
 
   for (let number = 1; number <= 100; number++) {

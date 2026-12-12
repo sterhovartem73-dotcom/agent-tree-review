@@ -1,7 +1,7 @@
-import agentPrototypeModel from './agent-data.js?v=a10a78de79f622f8';
-import connectSearch from './agent-search.js?v=a10a78de79f622f8';
-import connectColumnDisplay, { recordGridKinds, recordGridPageSizes } from './agent-columns.js?v=a10a78de79f622f8';
-import connectColumnFilters from './agent-column-filters.js?v=a10a78de79f622f8';
+import agentPrototypeModel from './agent-data.js?v=e6bf1e61f14d8a7f';
+import connectSearch from './agent-search.js?v=e6bf1e61f14d8a7f';
+import connectColumnDisplay, { recordGridKinds } from './agent-columns.js?v=e6bf1e61f14d8a7f';
+import connectColumnFilters from './agent-column-filters.js?v=e6bf1e61f14d8a7f';
 
 (() => {
   const { root, general, entries, parents, metadata, fields, schema, relationships, listColumns, nodeStatusColumns, createDefaults } = agentPrototypeModel;
@@ -20,7 +20,6 @@ import connectColumnFilters from './agent-column-filters.js?v=a10a78de79f622f8';
   const saveButton = document.getElementById('save-edit');
   const cancelButton = document.getElementById('cancel-edit');
   const saveMessage = document.getElementById('save-message');
-  const columnDisplay = connectColumnDisplay(document.getElementById('column-display'), el, button);
   const bindColumnFilters = connectColumnFilters(el, button);
   const sectionSettings = document.getElementById('section-settings');
   const returnToPrimary = 'connectToDefaultAddressIfAvailable';
@@ -46,6 +45,10 @@ import connectColumnFilters from './agent-column-filters.js?v=a10a78de79f622f8';
   };
   const storageKey = 'agent-prototype-v1';
   const createdPrefix = `${storageKey}:created:`;
+  const defaultPageSizes = [20, 50, 100];
+  const minPageSizeOptions = 2;
+  const maxPageSizeOptions = 10;
+  const maxRowsPerPage = 9999;
   const initialOpen = ['all'];
   const createLabels = {
     node: { section: 'nodes', title: 'Новый узел', submit: 'Создать узел', saved: 'Узел добавлен' },
@@ -60,6 +63,19 @@ import connectColumnFilters from './agent-column-filters.js?v=a10a78de79f622f8';
   }
 
   const restored = restore();
+  function pageSizeError(sizes) {
+    if (!Array.isArray(sizes) || sizes.length < minPageSizeOptions || sizes.length > maxPageSizeOptions) {
+      return `Укажите от ${minPageSizeOptions} до ${maxPageSizeOptions} значений.`;
+    }
+    if (sizes.some((size) => !Number.isInteger(size) || size < 1 || size > maxRowsPerPage)) {
+      return `Каждое значение должно быть целым числом от 1 до ${maxRowsPerPage}. Разделяйте значения запятыми.`;
+    }
+    const duplicate = sizes.find((size, index) => sizes.indexOf(size) !== index);
+    return duplicate === undefined ? '' : `Уберите повтор числа ${duplicate}.`;
+  }
+
+  let pageSizeOptions = pageSizeError(restored.pageSizeOptions) ? defaultPageSizes : restored.pageSizeOptions;
+  const columnDisplay = connectColumnDisplay(document.getElementById('column-display'), el, button, () => pageSizeOptions);
   const expanded = new Set(Array.isArray(restored.expanded) ? restored.expanded : initialOpen);
   if (restored.generalOpen ?? true) expanded.add(general.key);
   restoreCreated();
@@ -91,7 +107,7 @@ import connectColumnFilters from './agent-column-filters.js?v=a10a78de79f622f8';
   const searchPages = new Map();
   const treePages = new Map();
   const treeTagPageSizes = new Map(Object.entries(restored.treeTagPageSizes ?? {})
-    .filter(([, size]) => recordGridPageSizes.includes(size)));
+    .filter(([, size]) => pageSizeOptions.includes(size)));
   const treePageSize = 100;
   const autoExpandedTagBranches = 10;
   let searchDeviceCount = 0;
@@ -112,6 +128,7 @@ import connectColumnFilters from './agent-column-filters.js?v=a10a78de79f622f8';
       localStorage.setItem(storageKey, JSON.stringify({
         schemaVersion: 2, expanded: [...expanded], selected, selectedCatalog: selectedCatalog?.key, saved: Object.fromEntries(recordsToSave),
         generalOpen: expanded.has(general.key),
+        pageSizeOptions,
         treeTagPageSizes: Object.fromEntries(treeTagPageSizes),
       }));
       return true;
@@ -143,6 +160,7 @@ import connectColumnFilters from './agent-column-filters.js?v=a10a78de79f622f8';
   }
 
   const icons = {
+    refresh: '<path d="M20 5v5h-5m5 0a8 8 0 1 0-.8 7"/>',
     tree: '<rect x="9" y="2" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 7v5m-6 4v-4h12v4"/>',
     folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
     node: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01m7-9h3m-3 9h3"/>',
@@ -622,7 +640,7 @@ import connectColumnFilters from './agent-column-filters.js?v=a10a78de79f622f8';
     }
     renderTree();
     if (refreshTable) refreshTable(true);
-    else if (!creation && !['fields', 'json'].includes(selectedView)) renderRecord();
+    else if (!creation && selected !== 'page-sizes' && !['fields', 'json'].includes(selectedView)) renderRecord();
   }
 
   function matchesBranch(item) {
@@ -710,7 +728,7 @@ import connectColumnFilters from './agent-column-filters.js?v=a10a78de79f622f8';
     if (itemIcon) choice.append(icon(itemIcon));
     choice.append(el('span', 'tree-label', label));
     if (selectedHere) choice.setAttribute('aria-current', 'true');
-    if (item.type === 'section' && !isRoot) {
+    if (item.type === 'section' && !isRoot && item.key !== 'page-sizes') {
       const count = children.length;
       choice.setAttribute('aria-label', `${label} ${count}`);
       countBadge = el('span', 'tree-count tree-section-count', count);
@@ -779,12 +797,12 @@ import connectColumnFilters from './agent-column-filters.js?v=a10a78de79f622f8';
         }
         const draw = (page) => list.replaceChildren(...page.map((child) => treeEntry(child, catalogBranch, projection)));
         const isTagBranch = item.type === 'device' || item === tagCatalog;
-        const minimumPageSize = isTagBranch ? recordGridPageSizes[0] : treePageSize;
+        const minimumPageSize = isTagBranch ? Math.min(...pageSizeOptions) : treePageSize;
         if (children.length <= minimumPageSize) {
           draw(children);
           return;
         }
-        const pageSize = (isTagBranch ? treeTagPageSizes.get(branchKey) : undefined) ?? minimumPageSize;
+        const pageSize = isTagBranch ? treeTagPageSizes.get(branchKey) ?? pageSizeOptions[0] : treePageSize;
         const pages = projection?.pages ?? (searchMatches ? searchPages : treePages);
         if (!pages.has(branchKey)) {
           const index = children.findIndex(({ key }) => key === selected);
@@ -944,7 +962,7 @@ import connectColumnFilters from './agent-column-filters.js?v=a10a78de79f622f8';
   function pageSizeSelect(pageSize, label) {
     const size = el('select', 'field-control grid-page-size');
     size.setAttribute('aria-label', label);
-    size.append(...recordGridPageSizes.map((option) => new Option(String(option), String(option))));
+    size.append(...pageSizeOptions.map((option) => new Option(String(option), String(option))));
     size.value = String(pageSize);
     return size;
   }
@@ -970,7 +988,7 @@ import connectColumnFilters from './agent-column-filters.js?v=a10a78de79f622f8';
     next.addEventListener('click', () => pager.goTo(settings.page + 1));
     size.addEventListener('change', () => {
       const value = Number(size.value);
-      if (!recordGridPageSizes.includes(value)) return;
+      if (!pageSizeOptions.includes(value)) return;
       onPageSize(value);
       pager.setPageSize(value);
     });
@@ -1035,7 +1053,7 @@ import connectColumnFilters from './agent-column-filters.js?v=a10a78de79f622f8';
 
     size.addEventListener('change', () => {
       const value = Number(size.value);
-      if (!recordGridPageSizes.includes(value)) return;
+      if (!pageSizeOptions.includes(value)) return;
       onPageSize(value);
       pager.setPageSize(value);
     });
@@ -1706,10 +1724,58 @@ import connectColumnFilters from './agent-column-filters.js?v=a10a78de79f622f8';
     return pane;
   }
 
+  function parsePageSizes(value) {
+    return value.split(',').map((part) => /^\d+$/.test(part.trim()) ? Number(part) : NaN);
+  }
+
+  function renderPageSizeSettings() {
+    const pane = el('div', 'page-size-settings');
+    const label = el('label', '', 'Варианты в списке');
+    const input = el('input', 'field-control');
+    input.id = 'page-size-options';
+    input.type = 'text';
+    input.maxLength = 100;
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.value = pageSizeOptions.join(', ');
+    label.htmlFor = input.id;
+    const hint = el('p', 'field-hint',
+      `Введите через запятую от ${minPageSizeOptions} до ${maxPageSizeOptions} разных целых чисел от 1 до ${maxRowsPerPage}. При сохранении числа сортируются по возрастанию.`);
+    hint.id = 'page-size-options-hint';
+    const errorMessage = el('p', 'field-error');
+    errorMessage.id = 'page-size-options-error';
+    errorMessage.setAttribute('aria-live', 'polite');
+    input.setAttribute('aria-describedby', `${hint.id} ${errorMessage.id}`);
+    const preview = el('label', 'grid-page-size-label', 'Предпросмотр');
+    const select = pageSizeSelect(pageSizeOptions[0], 'Предпросмотр списка');
+    preview.append(select);
+    pane.append(label, input, hint, errorMessage, preview);
+    const needsSorting = pageSizeOptions.some((size, index) => size < pageSizeOptions[index - 1]);
+
+    function update() {
+      const options = parsePageSizes(input.value);
+      const error = pageSizeError(options);
+      const changed = input.value !== pageSizeOptions.join(', ');
+      input.setAttribute('aria-invalid', String(Boolean(error)));
+      errorMessage.textContent = error;
+      errorMessage.hidden = !error;
+      saveButton.disabled = Boolean(error) || (!changed && !needsSorting);
+      cancelButton.disabled = !changed;
+      select.disabled = Boolean(error);
+      if (!error) select.replaceChildren(...options.map((size) => new Option(String(size), String(size))));
+      editorStatus();
+    }
+
+    input.addEventListener('input', update);
+    update();
+    return pane;
+  }
+
   function renderDetail(item, revealKey) {
     if (item.type === 'section') {
       viewsNav.hidden = true;
       viewsNav.replaceChildren();
+      if (item.key === 'page-sizes') return renderPageSizeSettings();
       return renderCollection(item.listType, sectionItems(item), item, revealKey);
     }
     const views = recordViews(item);
@@ -1768,7 +1834,7 @@ import connectColumnFilters from './agent-column-filters.js?v=a10a78de79f622f8';
     if (previousTreeFilter && !tableTreeFilter) renderTree();
     content.scrollTop = 0;
     const editable = Boolean(creation) || (item.type !== 'section' && selectedView === 'fields');
-    document.getElementById('editor-footer').hidden = !editable;
+    document.getElementById('editor-footer').hidden = !editable && item.key !== 'page-sizes';
     saveButton.textContent = creation ? createLabels[item.type].submit ?? 'Создать' : 'Сохранить';
     if (editable) refreshEditor(item);
   }
@@ -1837,6 +1903,25 @@ import connectColumnFilters from './agent-column-filters.js?v=a10a78de79f622f8';
       return;
     }
     const item = entries.get(selected);
+    if (item.key === 'page-sizes') {
+      const options = parsePageSizes(document.getElementById('page-size-options').value);
+      if (pageSizeError(options)) return;
+      options.sort((a, b) => a - b);
+      if (options.join() !== pageSizeOptions.join()) {
+        pageSizeOptions = options;
+        for (const [branchKey, size] of treeTagPageSizes) {
+          if (!options.includes(size)) treeTagPageSizes.delete(branchKey);
+        }
+        treePages.clear();
+        searchPages.clear();
+        for (const settings of tableSettings.values()) settings.page = 1;
+      }
+      const retained = persist();
+      renderTree();
+      renderRecord();
+      editorStatus(retained ? 'Список сохранён в этом браузере' : 'Список сохранён до закрытия страницы', 'success');
+      return;
+    }
     const draft = drafts.get(selected);
     if (!draft || !validateDraft(item)) return;
     saved.set(selected, draft);
@@ -1852,6 +1937,11 @@ import connectColumnFilters from './agent-column-filters.js?v=a10a78de79f622f8';
   });
 
   cancelButton.addEventListener('click', () => {
+    if (selected === 'page-sizes') {
+      renderRecord();
+      editorStatus('Изменения отменены');
+      return;
+    }
     if (creation) {
       closeCreate();
       renderRecord();
